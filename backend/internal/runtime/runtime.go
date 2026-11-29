@@ -108,7 +108,7 @@ func writeMatchFailure(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, engine.ErrNoMatch) || errors.Is(err, storage.ErrContext) {
 		status = http.StatusNotFound
-	} else if errors.Is(err, engine.ErrAmbiguousFeature) {
+	} else if errors.Is(err, engine.ErrAmbiguousFeature) || errors.Is(err, engine.ErrAmbiguousRoute) {
 		status = http.StatusConflict
 	} else if errors.Is(err, storage.ErrCapacity) {
 		status = http.StatusServiceUnavailable

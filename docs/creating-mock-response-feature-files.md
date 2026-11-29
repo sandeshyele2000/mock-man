@@ -61,7 +61,7 @@ structure for any feature. Response payloads are defined by the API being mocked
 | Feature | `endpoints` | Array of endpoint objects. |
 | Endpoint | `id`, `name` | Identifier and display name. |
 | Endpoint | `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, or `OPTIONS`. |
-| Endpoint | `path` | Exact absolute pathname, including any base-URL path prefix; no host, query string, or fragment. |
+| Endpoint | `path` | Absolute pathname or `:param` pattern, including any base-URL path prefix; no host, query string, or fragment. |
 | Endpoint | `enabled` | Boolean; use `true` to enable matching. |
 | Endpoint | `responses` | Array of saved response objects. |
 | Endpoint | `scenarios` | Array of scenario objects. |
@@ -167,8 +167,10 @@ not share arbitrary state.
 - Provide arrays/objects for `endpoints`, `responses`, `scenarios`, `conditions`,
   `headers`, and `active`, including empty ones where appropriate; do not use `null`.
 - Each endpoint supports at most 100 responses and 100 scenarios.
-- Paths match exactly, including trailing slashes; route parameters/wildcards
-  are not expanded. Use query conditions instead of adding a query to `path`.
+- Named `:param` segments match one nonempty segment. Other segments match
+  literally, including case and trailing slashes. Wildcards are not supported.
+  Within a feature, the path with the most literal segments wins; equally
+  specific matches return 409. Use query conditions for query parameters.
 - Do not set transport-managed response headers such as `Content-Length`.
 - Imports append a feature and regenerate its IDs and referenced IDs. Routes may
   overlap existing features. Use the imported feature's new ID in `X-Mock-Feature`

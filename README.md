@@ -368,6 +368,28 @@ selection happens before scenario matching; conditions or scenario overrides
 do not resolve feature ambiguity. Unknown or paused features return **404**;
 malformed feature identifiers return **400**.
 
+Endpoint paths support named parameters such as `/orders/:id`, matching one
+nonempty segment. Parameter names start with a letter or underscore and contain
+letters, digits or underscores. Other segments match literally, including case
+and trailing slashes. Within a feature, the matching path with the most literal
+segments wins. Equally specific matches return **409 Conflict**. Overlapping
+matches across features require `X-Mock-Feature`.
+
+The React Native SDK uses one global `feature` and string `routes`, for example:
+
+```ts
+startMockman({
+    project: 'demo',
+    feature: 'agreements',
+    routes: ['sso/auth', '/orders/:id'],
+});
+```
+
+Optional overrides default to `baseurl: 'http://mac-studio.getvymo.com:7799/mockman/'`,
+`environment: 'development'`, and `session: 'development'`. Routes accept an
+optional leading slash and preserve the actual request pathname and query.
+Route objects, per-route features and path mappings have been removed.
+
 Duplicate method/path pairs are allowed across features, but not within one
 feature. Endpoint IDs remain unique within a project to keep counters, resets,
 and logs isolated. Requests rejected for ambiguous or missing features do not

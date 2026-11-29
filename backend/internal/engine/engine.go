@@ -15,6 +15,7 @@ import (
 
 const MaxDelay = 30000
 
+var ErrAmbiguousRoute = errors.New("multiple equally specific endpoints match this method and path within a feature; use more specific paths")
 var ErrAmbiguousFeature = errors.New("multiple enabled features match this method and path; set X-Mock-Feature")
 var ErrNoMatch = errors.New("no enabled rule matched method, path and conditions")
 var ErrFlowExecution = errors.New("flow execution failed")
@@ -205,39 +206,101 @@ func bodyFieldValue(body any, path string) (string, bool) {
 	return string(encoded), true
 }
 func Select(project Project, environment string, request Request) (Match, error) {
-	var selected *Endpoint
-	var featureID string
-	for _, feature := range project.Features {
-		if feature.MockingDisabled || (request.Feature != "" && feature.ID != request.Feature) {
-			continue
-		}
-		for index := range feature.Endpoints {
-			endpoint := &feature.Endpoints[index]
-			if !endpointMatches(*endpoint, request) {
-				continue
-			}
-			if selected != nil {
-				return Match{}, ErrAmbiguousFeature
-			}
-			selected, featureID = endpoint, feature.ID
-		}
+	selected, err := SelectEndpoint(project, request)
+	if err != nil {
+		return Match{}, err
 	}
-	if selected == nil {
-		return Match{}, ErrNoMatch
-	}
-	match, ok, err := selectEndpointScenario(*selected, environment, request)
+	match, ok, err := selectEndpointScenario(selected.Endpoint, environment, request)
 	if err != nil {
 		return Match{}, err
 	}
 	if !ok {
 		return Match{}, ErrNoMatch
 	}
-	match.Feature = featureID
+	match.Feature = selected.Feature
 	return match, nil
 }
 
+// SelectEndpoint resolves route specificity before scenario selection.
+func SelectEndpoint(project Project, request Request) (Match, error) {
+	var selected *Endpoint
+	var featureID string
+	for _, feature := range project.Features {
+		if feature.MockingDisabled || (request.Feature != "" && feature.ID != request.Feature) {
+			continue
+		}
+		var featureEndpoint *Endpoint
+		bestSpecificity := -1
+		ambiguous := false
+		for index := range feature.Endpoints {
+			endpoint := &feature.Endpoints[index]
+			if !endpointMatches(*endpoint, request) {
+				continue
+			}
+			specificity := pathSpecificity(endpoint.Path)
+			if specificity > bestSpecificity {
+				featureEndpoint, bestSpecificity, ambiguous = endpoint, specificity, false
+			} else if specificity == bestSpecificity {
+				ambiguous = true
+			}
+		}
+		if ambiguous {
+			return Match{}, ErrAmbiguousRoute
+		}
+		if featureEndpoint != nil && selected != nil {
+			return Match{}, ErrAmbiguousFeature
+		}
+		if featureEndpoint != nil {
+			selected, featureID = featureEndpoint, feature.ID
+		}
+	}
+	if selected == nil {
+		return Match{}, ErrNoMatch
+	}
+	return Match{Endpoint: *selected, Feature: featureID}, nil
+}
+
 func endpointMatches(endpoint Endpoint, request Request) bool {
-	return endpoint.Enabled && endpoint.Method == request.Method && endpoint.Path == request.Path
+	if !endpoint.Enabled || endpoint.Method != request.Method {
+		return false
+	}
+	pattern, path := strings.Split(endpoint.Path, "/"), strings.Split(request.Path, "/")
+	if len(pattern) != len(path) {
+		return false
+	}
+	for index, segment := range pattern {
+		if isPathParameter(segment) {
+			if path[index] == "" {
+				return false
+			}
+		} else if segment != path[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func isPathParameter(segment string) bool {
+	if len(segment) < 2 || segment[0] != ':' {
+		return false
+	}
+	for index, char := range segment[1:] {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || char == '_' || (index > 0 && char >= '0' && char <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func pathSpecificity(path string) int {
+	score := 0
+	for _, segment := range strings.Split(path, "/") {
+		if !isPathParameter(segment) {
+			score++
+		}
+	}
+	return score
 }
 
 func selectEndpointScenario(endpoint Endpoint, environment string, request Request) (Match, bool, error) {

@@ -1852,6 +1852,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
+            /** @description Absolute pathname supporting named :param segments that match one nonempty segment. Other segments match literally; the most literal segments win within a feature. Equally specific matches return 409. */
             path: string;
             enabled: boolean;
             responses: components["schemas"]["Response"][];
@@ -2010,6 +2011,7 @@ export interface components {
             name?: string;
             /** @enum {string} */
             method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
+            /** @description Absolute pathname supporting named :param segments that match one nonempty segment. Other segments match literally; the most literal segments win within a feature. Equally specific matches return 409. */
             path?: string;
             enabled?: boolean;
             active?: {

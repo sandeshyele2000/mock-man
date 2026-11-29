@@ -230,3 +230,68 @@ func TestFeatureRoutingAndValidation(t *testing.T) {
 		t.Fatal("duplicate endpoint IDs accepted across features")
 	}
 }
+
+func TestDynamicEndpointPaths(t *testing.T) {
+	for _, tt := range []struct {
+		pattern, path string
+		matched       bool
+	}{
+		{"/orders/:id", "/orders/123", true},
+		{"/orders/:id", "/orders/", false},
+		{"/orders/:id", "/orders/123/extra", false},
+		{"/orders/:id", "/Orders/123", false},
+		{"/orders/:id/items/:item", "/orders/123/items/456", true},
+		{"/orders/:id/", "/orders/123/", true},
+		{"/orders/:id/", "/orders/123", false},
+		{"/orders.json", "/ordersXjson", false},
+		{"/orders/:123", "/orders/value", false},
+	} {
+		t.Run(tt.pattern+tt.path, func(t *testing.T) {
+			project := storage.Sample().Projects[0]
+			endpoint := &project.Features[0].Endpoints[0]
+			endpoint.Path = tt.pattern
+			_, err := engine.Select(project, "development", engine.Request{Method: endpoint.Method, Path: tt.path})
+			if tt.matched && err != nil {
+				t.Fatal(err)
+			}
+			if !tt.matched && err != engine.ErrNoMatch {
+				t.Fatalf("expected no match, got %v", err)
+			}
+		})
+	}
+}
+
+func TestDynamicEndpointSpecificityAndAmbiguity(t *testing.T) {
+	project := storage.Sample().Projects[0]
+	feature := &project.Features[0]
+	dynamic := feature.Endpoints[0]
+	dynamic.Path = "/orders/:id"
+	literal := dynamic
+	literal.ID, literal.Path = "literal", "/orders/current"
+	for _, endpoints := range [][]engine.Endpoint{{dynamic, literal}, {literal, dynamic}} {
+		feature.Endpoints = endpoints
+		match, err := engine.Select(project, "development", engine.Request{Method: literal.Method, Path: literal.Path})
+		if err != nil || match.Endpoint.ID != literal.ID {
+			t.Fatalf("literal route should win: match=%+v err=%v", match, err)
+		}
+	}
+	other := dynamic
+	other.ID, other.Path = "other", "/orders/:order"
+	feature.Endpoints = []engine.Endpoint{dynamic, other}
+	if _, err := engine.Select(project, "development", engine.Request{Method: dynamic.Method, Path: "/orders/123"}); err != engine.ErrAmbiguousRoute {
+		t.Fatalf("equal specificity should be ambiguous, got %v", err)
+	}
+	feature.Endpoints = []engine.Endpoint{dynamic}
+	secondFeature := *feature
+	secondFeature.ID = "second"
+	secondFeature.Endpoints = []engine.Endpoint{literal}
+	project.Features = append(project.Features, secondFeature)
+	request := engine.Request{Method: literal.Method, Path: literal.Path}
+	if _, err := engine.Select(project, "development", request); err != engine.ErrAmbiguousFeature {
+		t.Fatalf("overlap across features should be ambiguous, got %v", err)
+	}
+	request.Feature = feature.ID
+	if _, err := engine.Select(project, "development", request); err != nil {
+		t.Fatal(err)
+	}
+}

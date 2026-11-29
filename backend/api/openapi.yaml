@@ -1194,6 +1194,7 @@ components:
             - OPTIONS
         path:
           type: string
+          description: Absolute pathname supporting named :param segments that match one nonempty segment. Other segments match literally; the most literal segments win within a feature. Equally specific matches return 409.
         enabled:
           type: boolean
         responses:
@@ -1591,6 +1592,7 @@ components:
             - OPTIONS
         path:
           type: string
+          description: Absolute pathname supporting named :param segments that match one nonempty segment. Other segments match literally; the most literal segments win within a feature. Equally specific matches return 409.
         enabled:
           type: boolean
         active:

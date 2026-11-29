@@ -330,3 +330,70 @@ func TestHTTPFeatureRoutingAndIsolation(t *testing.T) {
 		t.Fatalf("script feature context: %s", body)
 	}
 }
+
+func TestHTTPDynamicPaths(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	config, err := store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := config.Projects[0].Features[0].Endpoints[0]
+	endpoint.Path = "/orders/:id"
+	for index := range endpoint.Responses {
+		endpoint.Responses[index].DelayMS = 0
+	}
+	literal := endpoint
+	literal.ID, literal.Path = "current-order", "/orders/current"
+	config.Projects[0].Features[0].Endpoints = []engine.Endpoint{endpoint, literal}
+	if config, err = store.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(mockruntime.Handler(store))
+	defer server.Close()
+	send := func(path string, status int) {
+		t.Helper()
+		request, err := http.NewRequest(endpoint.Method, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("X-Mock-Feature", "agreements")
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			t.Fatalf("%s: status=%d want=%d", path, response.StatusCode, status)
+		}
+	}
+	send("/orders/123?source=app", 500)
+	send("/orders/456", 500)
+	send("/orders/current", 500)
+	send("/orders/", 404)
+	send("/orders/123/extra", 404)
+	logs, err := store.Logs(ctx, "demo", "development")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 3 {
+		t.Fatalf("expected 3 matched request logs, got %d", len(logs))
+	}
+	for index, id := range []string{literal.ID, endpoint.ID, endpoint.ID} {
+		var detail storage.Detail
+		if err := json.Unmarshal(logs[index].Detail, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if detail.Endpoint != id {
+			t.Fatalf("log %d: endpoint=%s want=%s", index, detail.Endpoint, id)
+		}
+	}
+	// Equal specificity returns 409 even with an explicit feature.
+	other := endpoint
+	other.ID, other.Path = "other-order", "/orders/:order"
+	config.Projects[0].Features[0].Endpoints = append(config.Projects[0].Features[0].Endpoints, other)
+	if _, err := store.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	send("/orders/789", 409)
+}

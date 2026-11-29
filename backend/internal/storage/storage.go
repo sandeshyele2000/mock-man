@@ -224,21 +224,32 @@ func selectLockedMatch(ctx context.Context, tx *gorm.DB, project, environment st
 	if !slices.Contains(candidate.Environments, environment) {
 		return engine.Match{}, ErrContext
 	}
-	var routes []struct{ ID, FeatureID string }
-	q := tx.Table("endpoints AS e").Select("e.id,e.feature_id").Joins("JOIN features f ON f.project_id=e.project_id AND f.id=e.feature_id").Where("e.project_id = ? AND e.method = ? AND e.path = ? AND (e.document->>'enabled')::boolean AND NOT COALESCE((f.document->>'mockingDisabled')::boolean,false)", project, request.Method, request.Path)
+	var routes []struct{ ID, FeatureID, Path string }
+	q := tx.Table("endpoints AS e").Select("e.id,e.feature_id,e.path").Joins("JOIN features f ON f.project_id=e.project_id AND f.id=e.feature_id").Where("e.project_id = ? AND e.method = ? AND (e.path = ? OR e.path LIKE '%/:%') AND (e.document->>'enabled')::boolean AND NOT COALESCE((f.document->>'mockingDisabled')::boolean,false)", project, request.Method, request.Path)
 	if request.Feature != "" {
 		q = q.Where("e.feature_id = ?", request.Feature)
 	}
 	if err := q.Find(&routes).Error; err != nil {
 		return engine.Match{}, err
 	}
-	if len(routes) > 1 {
-		return engine.Match{}, engine.ErrAmbiguousFeature
+	candidate.Features = nil
+	features := make(map[string]int)
+	for _, route := range routes {
+		index, ok := features[route.FeatureID]
+		if !ok {
+			index = len(candidate.Features)
+			features[route.FeatureID] = index
+			candidate.Features = append(candidate.Features, engine.Feature{ID: route.FeatureID})
+		}
+		candidate.Features[index].Endpoints = append(candidate.Features[index].Endpoints, engine.Endpoint{
+			ID: route.ID, Method: request.Method, Path: route.Path, Enabled: true,
+		})
 	}
-	if len(routes) == 0 {
-		return engine.Match{}, engine.ErrNoMatch
+	selected, err := engine.SelectEndpoint(candidate, request)
+	if err != nil {
+		return engine.Match{}, err
 	}
-	scope := Scope{Project: project, Feature: routes[0].FeatureID, Endpoint: routes[0].ID}
+	scope := Scope{Project: project, Feature: selected.Feature, Endpoint: selected.Endpoint.ID}
 	if err := lockScope(ctx, tx, scope, false); err != nil {
 		return engine.Match{}, err
 	}
