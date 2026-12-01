@@ -121,6 +121,7 @@ type RequestContext struct {
 	Session     string `json:"session"`
 }
 type Request struct {
+	RawPath                         string
 	Context                         *RequestContext
 	URLRouting                      bool
 	Method, Path, Scenario, Feature string

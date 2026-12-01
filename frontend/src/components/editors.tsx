@@ -573,25 +573,37 @@ export function ScenarioForm({
                   : "Edit response.status, headers or body and return response. requestContext.mockmanUri is the original caller’s Mockman base URL. getResponseById(id) returns a saved response."
               }
             >
-              <textarea
-                required
-                rows={8}
-                value={
-                  settings[
+              <Suspense
+                fallback={
+                  <div className="javascript-editor-loading">
+                    Loading interceptor editor…
+                  </div>
+                }
+              >
+                <JavaScriptCodeEditor
+                  theme={theme}
+                  ariaLabel={
                     kind === "request"
-                      ? "requestInterceptor"
-                      : "responseInterceptor"
-                  ]
-                }
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    [kind === "request"
-                      ? "requestInterceptor"
-                      : "responseInterceptor"]: e.target.value,
-                  })
-                }
-              />
+                      ? "Request interceptor JavaScript"
+                      : "Response interceptor JavaScript"
+                  }
+                  value={
+                    settings[
+                      kind === "request"
+                        ? "requestInterceptor"
+                        : "responseInterceptor"
+                    ]
+                  }
+                  onChange={(code) =>
+                    setSettings({
+                      ...settings,
+                      [kind === "request"
+                        ? "requestInterceptor"
+                        : "responseInterceptor"]: code,
+                    })
+                  }
+                />
+              </Suspense>
             </Field>
           ),
       )}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 )
 
 type Config struct {
+	MockOrigin         string   `env:"MOCK_ORIGIN"`
 	MaxResponseMiB     int      `env:"MAX_RESPONSE_MIB" envDefault:"10"`
 	MaxImportMiB       int      `env:"MAX_IMPORT_MIB" envDefault:"100"`
 	PublicHost         string   `env:"PUBLIC_HOST" envDefault:"localhost"`
@@ -62,6 +64,13 @@ func Load() (Config, error) {
 	}
 	if cfg.DashboardOrigin == "" {
 		cfg.DashboardOrigin = "http://" + net.JoinHostPort(cfg.PublicHost, strconv.Itoa(cfg.DashboardPort))
+	}
+	if cfg.MockOrigin != "" {
+		parsed, err := url.Parse(cfg.MockOrigin)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+			return Config{}, errors.New("MOCK_ORIGIN must be an absolute HTTP/HTTPS URL without credentials, query or fragment")
+		}
+		cfg.MockOrigin = parsed.String()
 	}
 	return cfg, nil
 }

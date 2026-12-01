@@ -169,3 +169,28 @@ export async function fulfillProjectMutation(
   });
   return true;
 }
+
+// New settings endpoints must return their actual shape instead of the generic
+// logs-array fallback used by older API fixtures.
+const forwardingByPage = new WeakMap<
+  import("@playwright/test").Page,
+  import("../src/api").ForwardingSettings
+>();
+export async function fulfillWithForwarding(
+  route: import("@playwright/test").Route,
+  options: Parameters<import("@playwright/test").Route["fulfill"]>[0],
+) {
+  if (new URL(route.request().url()).pathname.endsWith("/api/forwarding")) {
+    const page = route.request().frame().page();
+    const settings = forwardingByPage.get(page) ?? {
+      servers: [],
+      selectedUrl: "",
+      commonProjectId: "",
+    };
+    if (route.request().method() === "PUT")
+      Object.assign(settings, route.request().postDataJSON());
+    forwardingByPage.set(page, settings);
+    return route.fulfill({ ...options, json: settings });
+  }
+  return route.fulfill(options);
+}

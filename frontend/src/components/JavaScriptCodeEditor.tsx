@@ -10,6 +10,7 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   theme: "light" | "dark";
+  ariaLabel?: string;
 };
 
 const runtimeTypes = `
@@ -85,6 +86,8 @@ type MockmanRequestContext = Readonly<{
 }>;
 declare const requestContext: MockmanRequestContext;
 declare const request: MockmanRequest;
+/** Current response; available in response interceptors only. */
+declare const response: MockmanHttpResponse;
 declare const responses: MockmanResponseOption[];
 declare function getResponseById(id: string): MockmanResponseOption;
 declare const attempt: number;
@@ -148,6 +151,10 @@ function configureJavaScript() {
   defaults.setCompilerOptions({
     allowNonTsExtensions: true,
     checkJs: true,
+    // Treat snippets as separate modules so local variables in simultaneous
+    // editors don't conflict with each other or ambient runtime declarations.
+    module: typescript.ModuleKind.ESNext,
+    moduleDetection: 3, // TypeScript ModuleDetectionKind.Force
     lib: ["es2020"],
     noEmit: true,
     strict: true,
@@ -165,7 +172,12 @@ function configureJavaScript() {
   }
 }
 
-export function JavaScriptCodeEditor({ value, onChange, theme }: Props) {
+export function JavaScriptCodeEditor({
+  value,
+  onChange,
+  theme,
+  ariaLabel = "JavaScript code",
+}: Props) {
   return (
     <div className="javascript-editor">
       <Editor
@@ -179,7 +191,7 @@ export function JavaScriptCodeEditor({ value, onChange, theme }: Props) {
           <div className="javascript-editor-loading">Loading editor…</div>
         }
         options={{
-          ariaLabel: "JavaScript code",
+          ariaLabel,
           automaticLayout: true,
           fontFamily: '"SFMono-Regular", Consolas, monospace',
           fontSize: 12,

@@ -37,6 +37,9 @@ func InterceptRequest(code string, request Request, responses ...Response) (Requ
 	if err := intercept(code, data, &data, responses, request.Context); err != nil {
 		return request, err
 	}
+	if request.Path != data.Request.Path {
+		request.RawPath = ""
+	}
 	request.Method, request.Path = data.Request.Method, data.Request.Path
 	request.Headers, request.Query, request.Body = data.Request.Headers, data.Request.Query, data.Request.Body
 	raw, err := json.Marshal(request.Body)
@@ -47,12 +50,21 @@ func InterceptRequest(code string, request Request, responses ...Response) (Requ
 }
 
 func InterceptResponse(code string, request Request, response Response, responses ...Response) (Response, error) {
-	data := interceptorData{Request: newFlowInput(request, 0, "", "", nil, Endpoint{}, nil).Request, Response: &customHTTPResponse{Status: response.Status, Headers: response.Headers, Body: response.Body, DelayMS: response.DelayMS}}
+	emptyBody := len(response.Body) == 0
+	body := response.Body
+	if emptyBody {
+		body = json.RawMessage("null")
+	}
+	data := interceptorData{Request: newFlowInput(request, 0, "", "", nil, Endpoint{}, nil).Request, Response: &customHTTPResponse{Status: response.Status, Headers: response.Headers, Body: body, DelayMS: response.DelayMS}}
 	if err := intercept(code, data, &data, responses, request.Context); err != nil {
 		return response, err
 	}
 	if data.Response == nil {
 		return response, fmt.Errorf("interceptor removed response")
 	}
-	return makeCustomResponse(*data.Response)
+	result, err := makeCustomResponse(*data.Response)
+	if err == nil && emptyBody && bytes.Equal(bytes.TrimSpace(result.Body), []byte("null")) {
+		result.Body = nil
+	}
+	return result, err
 }

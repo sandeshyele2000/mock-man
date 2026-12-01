@@ -1,6 +1,21 @@
 import type { Feature, Response, Scenario } from "./api";
 import { generateId } from "./id";
 import { behaviors } from "./scenarioBehaviors";
+function remapInterceptorScripts(scenario: Scenario, ids: Map<string, string>) {
+  const result: Partial<Scenario> = {};
+  for (const key of ["requestInterceptor", "responseInterceptor"] as const) {
+    if (scenario[key]) {
+      result[key] = [...ids].reduce(
+        (code, [oldID, newID]) =>
+          code
+            .replaceAll(JSON.stringify(oldID), JSON.stringify(newID))
+            .replaceAll(`'${oldID}'`, `'${newID}'`),
+        scenario[key],
+      );
+    }
+  }
+  return result;
+}
 export function exportScenario(scenario: Scenario, responses: Response[]) {
   const responseIDs = new Set([
     ...scenario.responseIds,
@@ -14,7 +29,10 @@ export function exportScenario(scenario: Scenario, responses: Response[]) {
     scenario: { ...scenario, revision: "" },
     responses: responses.filter(
       (response) =>
-        scenario.behavior === "flow" || responseIDs.has(response.id),
+        scenario.behavior === "flow" ||
+        !!scenario.requestInterceptor ||
+        !!scenario.responseInterceptor ||
+        responseIDs.has(response.id),
     ),
   };
   const url = URL.createObjectURL(
@@ -116,6 +134,7 @@ export async function readFeatureImport(
           );
           return {
             ...scenario,
+            ...remapInterceptorScripts(scenario, responseIDs),
             id: requireMappedID(scenarioIDs, scenario.id, "scenario"),
             revision: "",
             responseIds: scenario.responseIds.map((id) =>
@@ -250,6 +269,7 @@ export async function readScenarioImport(
   });
   const importedScenario: Scenario = {
     ...scenario,
+    ...remapInterceptorScripts(scenario, ids),
     id: generateId(),
     revision: "",
     ...(scenario.code

@@ -72,11 +72,15 @@ func Wait(ctx context.Context, ms int) bool {
 		return true
 	}
 }
-func Handler(store *storage.Store) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveMockRequest(w, r, store) })
+func Handler(store *storage.Store, publicBases ...string) http.Handler {
+	publicBase := ""
+	if len(publicBases) > 0 {
+		publicBase = strings.TrimRight(publicBases[0], "/")
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveMockRequest(w, r, store, publicBase) })
 }
 
-func serveMockRequest(w http.ResponseWriter, r *http.Request, store *storage.Store) {
+func serveMockRequest(w http.ResponseWriter, r *http.Request, store *storage.Store, publicBase string) {
 	project, environment, session, err := Context(r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -87,24 +91,27 @@ func serveMockRequest(w http.ResponseWriter, r *http.Request, store *storage.Sto
 		fail(w, http.StatusRequestEntityTooLarge, err)
 		return
 	}
-	path, feature := r.URL.Path, r.Header.Get("X-Mock-Feature")
+	path, rawPath, feature := r.URL.Path, r.URL.EscapedPath(), r.Header.Get("X-Mock-Feature")
 	if strings.HasPrefix(path, "/mockman-mock/") {
 		parts := strings.SplitN(strings.TrimPrefix(path, "/mockman-mock/"), "/", 3)
 		feature, path = parts[1], "/"+parts[2]
+		// Consume the routing prefix by decoded bytes, retaining escapes in
+		// the API path even if routing separators themselves were encoded.
+		prefixBytes := len(r.URL.Path) - len(path) + 1
+		offset := 0
+		for consumed := 0; consumed < prefixBytes; consumed++ {
+			if rawPath[offset] == '%' {
+				offset += 3
+			} else {
+				offset++
+			}
+		}
+		rawPath = "/" + rawPath[offset:]
 	}
 	query := r.URL.Query()
 	query.Del("mockmanSession")
-	request := engine.Request{URLRouting: strings.HasPrefix(r.URL.Path, "/mockman-mock/"), Method: r.Method, Path: path, Scenario: r.Header.Get("X-Mock-Scenario"), Feature: feature, Query: query, Headers: r.Header, Body: body, RawBody: raw}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	origin := scheme + "://" + r.Host
-	request.Context = &engine.RequestContext{
-		ProjectID: project, FeatureID: feature, Session: session, APIPath: path,
-		OriginalURL: origin + r.URL.RequestURI(),
-		MockmanURI:  origin + "/mockman-mock/" + project + "/" + feature + "/",
-	}
+	request := engine.Request{URLRouting: strings.HasPrefix(r.URL.Path, "/mockman-mock/"), Method: r.Method, Path: path, RawPath: rawPath, Scenario: r.Header.Get("X-Mock-Scenario"), Feature: feature, Query: query, Headers: r.Header, Body: body, RawBody: raw}
+	request.Context = originalRequestContext(r, publicBase, project, feature, path, session)
 	plan, err := allocateResponse(r.Context(), store, project, environment, session, request)
 	if err != nil {
 		if request.URLRouting && (errors.Is(err, engine.ErrNoMatch) || errors.Is(err, storage.ErrContext)) {
@@ -238,7 +245,7 @@ func forwardRequest(w http.ResponseWriter, r *http.Request, request engine.Reque
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	forwarded := r.Clone(ctx)
-	forwarded.URL.Path, forwarded.URL.RawPath, forwarded.URL.RawQuery = request.Path, "", request.Query.Encode()
+	forwarded.URL.Path, forwarded.URL.RawPath, forwarded.URL.RawQuery = request.Path, request.RawPath, request.Query.Encode()
 	forwarded.Method, forwarded.Header = request.Method, request.Headers.Clone()
 	forwarded.Host = target.Host
 	forwarded.Body = io.NopCloser(bytes.NewReader(request.RawBody))
@@ -273,9 +280,19 @@ func forwardRequest(w http.ResponseWriter, r *http.Request, request engine.Reque
 				return err
 			}
 			upstream.StatusCode = result.Status
+			originalHeaders := upstream.Header
 			upstream.Header = make(http.Header)
 			for key, value := range result.Headers {
-				upstream.Header.Set(key, value)
+				// A scalar script header represents the first value. Preserve
+				// untouched multi-value headers, notably Set-Cookie.
+				if originalHeaders.Get(key) == value && len(originalHeaders.Values(key)) > 0 {
+					upstream.Header[http.CanonicalHeaderKey(key)] = append([]string(nil), originalHeaders.Values(key)...)
+				} else {
+					upstream.Header.Set(key, value)
+				}
+			}
+			if !responseHasBody(request.Method, result.Status) {
+				result.Body = nil
 			}
 			upstream.Header.Del("Content-Length")
 			upstream.ContentLength = int64(len(result.Body))
@@ -285,4 +302,23 @@ func forwardRequest(w http.ResponseWriter, r *http.Request, request engine.Reque
 	}
 	proxy.ServeHTTP(w, forwarded)
 	return
+}
+
+// publicBase is configured by the operator, not inferred from untrusted
+// forwarded headers. It includes any external prefix stripped by the proxy.
+func originalRequestContext(r *http.Request, publicBase, project, feature, path, session string) *engine.RequestContext {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	origin := scheme + "://" + r.Host
+	base := strings.TrimRight(publicBase, "/")
+	if base == "" {
+		base = origin
+	}
+	return &engine.RequestContext{
+		ProjectID: project, FeatureID: feature, Session: session, APIPath: path,
+		OriginalURL: base + r.URL.RequestURI(),
+		MockmanURI:  base + "/mockman-mock/" + project + "/" + feature + "/",
+	}
 }

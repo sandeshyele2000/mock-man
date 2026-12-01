@@ -1,12 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { fixture, fulfillProjectMutation } from "./fixture";
+import {
+  fixture,
+  fulfillProjectMutation,
+  fulfillWithForwarding,
+} from "./fixture";
 
 test.skip(!process.env.DEPLOYMENT_URL, "Requires a built dashboard deployment");
 
 for (const access of ["unavailable", "allowed", "denied"] as const) {
   test(`Copy curl handles ${access} clipboard access`, async ({ page }) => {
     await page.route("**/api/**", (route) =>
-      route.fulfill({
+      fulfillWithForwarding(route, {
         json: new URL(route.request().url()).pathname.endsWith("/api/config")
           ? fixture
           : [],
@@ -93,7 +97,7 @@ test("deployment preserves mount paths for assets, API calls and editor workers"
         ...route.request().postDataJSON(),
         version: config.version + 1,
       };
-    await route.fulfill({ json: isConfig ? config : [] });
+    await fulfillWithForwarding(route, { json: isConfig ? config : [] });
   });
 
   await page.goto(baseURL!);
@@ -126,17 +130,22 @@ test("deployment preserves mount paths for assets, API calls and editor workers"
     expect(new URL(url).pathname.startsWith(mount)).toBe(true);
     expect((await page.request.get(url)).status()).toBe(200);
   }
+  await page.getByRole("tab", { name: /^Scenarios/ }).click();
   const saved = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === `${apiPath}api/config` &&
+      new URL(response.url()).pathname.includes("/scenarios/") &&
       response.request().method() === "PUT",
   );
-  await page.getByLabel("Feature mocking").locator("..").click();
+  await page
+    .getByLabel("Request interceptor", { exact: true })
+    .locator("..")
+    .click();
   await saved;
   await page.reload();
-  await expect(page.getByText("Feature mocking is paused")).toBeVisible();
-  await page.getByRole("button", { name: "Resume mocking" }).click();
   await page.getByRole("tab", { name: /^Scenarios/ }).click();
+  await expect(
+    page.getByLabel("Request interceptor", { exact: true }),
+  ).toBeChecked();
   await page.getByRole("button", { name: "Add scenario", exact: true }).click();
   await page.getByRole("combobox", { name: "Behavior", exact: true }).click();
   await page.getByRole("option", { name: "Custom", exact: true }).click();

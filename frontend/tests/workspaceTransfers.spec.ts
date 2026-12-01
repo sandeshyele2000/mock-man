@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  exportScenario,
   readFeatureImport,
   readScenarioImport,
 } from "../src/workspaceTransfers";
@@ -13,6 +14,10 @@ const file = (value: unknown) =>
 test("feature imports remap linked IDs, scripts, flow graphs and active environments", async () => {
   const original = structuredClone(fixture.projects[0].features[0]);
   const endpoint = original.endpoints[0];
+  endpoint.scenarios[0].requestInterceptor =
+    "const saved = getResponseById('success'); return request;";
+  endpoint.scenarios[0].responseInterceptor =
+    'return getResponseById("success");';
   endpoint.scenarios[0].code = 'return { responseId: "success" };';
   endpoint.scenarios[0].flow = {
     startNodeId: "start",
@@ -47,6 +52,10 @@ test("feature imports remap linked IDs, scripts, flow graphs and active environm
   expect(result.scenarios[0].responseIds).toEqual([responseID]);
   expect(result.active).toEqual({ development: result.scenarios[0].id });
   expect(result.scenarios[0].code).toContain(JSON.stringify(responseID));
+  expect(result.scenarios[0].requestInterceptor).toContain(`'${responseID}'`);
+  expect(result.scenarios[0].responseInterceptor).toContain(
+    JSON.stringify(responseID),
+  );
   const graph = result.scenarios[0].flow!;
   expect(graph.nodes[0].id).not.toBe("start");
   expect(graph.startNodeId).toBe(graph.nodes[0].id);
@@ -90,6 +99,8 @@ test("scenario imports remap response references and reject missing responses", 
     ...endpoint.scenarios[0],
     behavior: "javascript" as const,
     code: "return { responseId: 'success' };",
+    requestInterceptor: 'getResponseById("success"); return request;',
+    responseInterceptor: "return getResponseById('success');",
   };
   const bundle = {
     format: "mockman-scenario",
@@ -102,6 +113,12 @@ test("scenario imports remap response references and reject missing responses", 
   expect(imported.scenario.revision).toBe("");
   expect(imported.scenario.responseIds).toEqual([imported.responses[0].id]);
   expect(imported.scenario.code).toContain(`'${imported.responses[0].id}'`);
+  expect(imported.scenario.requestInterceptor).toContain(
+    JSON.stringify(imported.responses[0].id),
+  );
+  expect(imported.scenario.responseInterceptor).toContain(
+    `'${imported.responses[0].id}'`,
+  );
   bundle.responses = [];
   await expect(readScenarioImport(file(bundle))).rejects.toThrow(
     "missing response success",
@@ -109,4 +126,49 @@ test("scenario imports remap response references and reject missing responses", 
   await expect(readScenarioImport(file({}))).rejects.toThrow(
     "not a supported Mockman scenario export",
   );
+});
+
+test("interceptor-only exports retain response lookup dependencies", async () => {
+  const endpoint = structuredClone(
+    fixture.projects[0].features[0].endpoints[0],
+  );
+  const scenario = {
+    ...endpoint.scenarios[0],
+    mockingDisabled: true,
+    responseIds: [],
+    responseInterceptorEnabled: true,
+    responseInterceptor: 'return getResponseById("success");',
+  };
+  let captured: Blob | undefined;
+  const createObjectURL = URL.createObjectURL;
+  const documentDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "document",
+  );
+  URL.createObjectURL = (blob) => {
+    if (!(blob instanceof Blob)) throw new Error("Expected a JSON Blob");
+    captured = blob;
+    return createObjectURL(blob);
+  };
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      createElement: () => ({ href: "", download: "", click() {} }),
+    },
+  });
+  try {
+    exportScenario(scenario, endpoint.responses);
+    const bundle = JSON.parse(await captured!.text());
+    expect(bundle.scenario.responseIds).toEqual([]);
+    expect(bundle.responses).toEqual(endpoint.responses);
+    const imported = await readScenarioImport(file(bundle));
+    expect(imported.scenario.responseInterceptor).toContain(
+      JSON.stringify(imported.responses[0].id),
+    );
+  } finally {
+    URL.createObjectURL = createObjectURL;
+    if (documentDescriptor)
+      Object.defineProperty(globalThis, "document", documentDescriptor);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });

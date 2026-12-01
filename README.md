@@ -506,8 +506,11 @@ All script contexts, including ordinary custom behavior, expose immutable
 `apiPath`, and `session`. These refer to the original app request, not the common
 project or a request modified by an interceptor. `mockmanUri` is the absolute
 Mockman routing base ending after the caller's feature ID; `originalUrl` includes
-the incoming path and query. The origin uses the scheme and Host observed by
-the mock listener.
+the incoming path and query. Set `MOCK_ORIGIN` to the public mock-listener
+base URL, including any proxy prefix, so rewritten URLs use the external scheme,
+host and path. Docker passes this setting to both the dashboard and backend.
+Without it, context uses the scheme and Host observed by the listener; incoming
+forwarded headers do not override operator configuration.
 
 For a shared `GET /sso/auth` endpoint, turn mocking off, enable the response
 interceptor and use:

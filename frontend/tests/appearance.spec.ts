@@ -1,7 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { fixture, fulfillProjectMutation } from "./fixture";
+import {
+  fixture,
+  fulfillProjectMutation,
+  fulfillWithForwarding,
+} from "./fixture";
 
-test("dark workspace contrast, search recovery, pause feedback and mobile controls", async ({
+test("dark workspace contrast, search recovery, scenario switches and mobile controls", async ({
   page,
 }) => {
   let config = structuredClone(fixture);
@@ -14,7 +18,7 @@ test("dark workspace contrast, search recovery, pause feedback and mobile contro
         ...route.request().postDataJSON(),
         version: config.version + 1,
       };
-    await route.fulfill({
+    await fulfillWithForwarding(route, {
       json: isConfig ? config : [],
       headers: { "Access-Control-Allow-Origin": "*" },
     });
@@ -69,11 +73,14 @@ test("dark workspace contrast, search recovery, pause feedback and mobile contro
   ).toBeVisible();
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(page.locator(".endpoint-item.active")).toBeVisible();
-  await page.getByLabel("Feature mocking").locator("..").click();
-  await expect(page.getByText("Feature mocking is paused")).toBeVisible();
-  await page.getByRole("button", { name: "Resume mocking" }).click();
-  await expect(page.getByText("Feature mocking is paused")).toHaveCount(0);
-  await expect(page.getByLabel("Feature mocking")).toBeChecked();
+  await expect(page.getByLabel("Feature mocking")).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Scenarios/ }).click();
+  const requestSwitch = page.getByLabel("Request interceptor", { exact: true });
+  await requestSwitch.locator("..").click();
+  await expect(requestSwitch).toBeChecked();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await requestSwitch.locator("..").click();
+  await expect(requestSwitch).not.toBeChecked();
   await page.getByRole("combobox", { name: "Environment" }).click();
   await expect(
     page.getByRole("option", { name: "staging", exact: true }),
@@ -214,7 +221,7 @@ test("request logs show original payloads, empty bodies, binary data and legacy 
   }));
   await page.addInitScript(() => localStorage.setItem("mockman-theme", "dark"));
   await page.route("**/api/**", async (route) => {
-    await route.fulfill({
+    await fulfillWithForwarding(route, {
       json:
         new URL(route.request().url()).pathname === "/api/config"
           ? fixture
@@ -271,7 +278,7 @@ test("feature actions stay fixed while scenarios scroll and JSON previews are hi
   endpoint.active = { development: "scenario-1", staging: "scenario-1" };
   await page.addInitScript(() => localStorage.setItem("mockman-theme", "dark"));
   await page.route("**/api/**", async (route) => {
-    await route.fulfill({
+    await fulfillWithForwarding(route, {
       json:
         new URL(route.request().url()).pathname === "/api/config" ? config : [],
       headers: { "Access-Control-Allow-Origin": "*" },
@@ -367,7 +374,7 @@ test("sidebar alignment and large response preview support editing and deletion"
         ...route.request().postDataJSON(),
         version: config.version + 1,
       };
-    await route.fulfill({
+    await fulfillWithForwarding(route, {
       json: isConfig ? config : [],
       headers: { "Access-Control-Allow-Origin": "*" },
     });
@@ -483,7 +490,7 @@ test("feature drops distinguish missing files from multiple files and read file 
         ...route.request().postDataJSON(),
         version: config.version + 1,
       };
-    await route.fulfill({ json: isConfig ? config : [] });
+    await fulfillWithForwarding(route, { json: isConfig ? config : [] });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Add feature", exact: true }).click();
@@ -557,7 +564,7 @@ test("sidebar resizing reveals feature names and preserves width across collapse
   config.projects[0].features[0].name = name;
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.route("**/api/**", (route) =>
-    route.fulfill({
+    fulfillWithForwarding(route, {
       json:
         new URL(route.request().url()).pathname === "/api/config" ? config : [],
     }),
@@ -646,7 +653,7 @@ for (const width of [360, 390, 768, 1024]) {
       path: "/v1/another-endpoint-with-a-longer-path",
     });
     await page.route("**/api/**", async (route) => {
-      await route.fulfill({
+      await fulfillWithForwarding(route, {
         json:
           new URL(route.request().url()).pathname === "/api/config"
             ? config
@@ -739,7 +746,7 @@ test("tab searches persist through tab and endpoint changes", async ({
     path: "/second",
   });
   await page.route("**/api/**", (route) =>
-    route.fulfill({
+    fulfillWithForwarding(route, {
       json:
         new URL(route.request().url()).pathname === "/api/config" ? config : [],
     }),
@@ -762,4 +769,79 @@ test("tab searches persist through tab and endpoint changes", async ({
   await expect(page.locator(".response-card")).toHaveCount(1);
   await page.getByRole("tab", { name: /^Scenarios/ }).click();
   await expect(page.getByLabel("Search scenarios")).toHaveValue("missing");
+});
+
+test("interceptor editors highlight JavaScript and keep snippet scopes separate", async ({
+  page,
+}) => {
+  const config = structuredClone(fixture);
+  const scenario = config.projects[0].features[0].endpoints[0].scenarios[0];
+  scenario.requestInterceptorEnabled = true;
+  scenario.responseInterceptorEnabled = true;
+  scenario.requestInterceptor = "const value = request.body;\nreturn request;";
+  scenario.responseInterceptor =
+    "const value = response.body;\nresponse.body.login_uri = requestContext.mockmanUri;\nreturn response;";
+  await page.route("**/api/**", async (route) => {
+    if (await fulfillProjectMutation(route, config)) return;
+    const isConfig = new URL(route.request().url()).pathname === "/api/config";
+    await fulfillWithForwarding(route, { json: isConfig ? config : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: /^Scenarios/ }).click();
+  await page
+    .getByRole("button", { name: "Edit scenario Always accept", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const requestEditor = dialog.getByRole("textbox", {
+    name: "Request interceptor JavaScript",
+    exact: true,
+  });
+  const responseEditor = dialog.getByRole("textbox", {
+    name: "Response interceptor JavaScript",
+    exact: true,
+  });
+  await expect(requestEditor).toBeVisible({ timeout: 30000 });
+  await responseEditor.focus();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.insertText("const broken = ;");
+  await expect(dialog.locator(".squiggly-error").first()).toBeVisible({
+    timeout: 30000,
+  });
+  await responseEditor.focus();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.insertText(scenario.responseInterceptor);
+  await expect(dialog.locator(".squiggly-error")).toHaveCount(0, {
+    timeout: 30000,
+  });
+  const highlightedColors = await dialog
+    .locator(".javascript-editor")
+    .nth(1)
+    .locator(".view-lines span")
+    .evaluateAll((spans) => [
+      ...new Set(spans.map((span) => getComputedStyle(span).color)),
+    ]);
+  expect(highlightedColors.length).toBeGreaterThan(1);
+  await dialog.getByRole("combobox", { name: "Behavior", exact: true }).click();
+  await page.getByRole("option", { name: "Custom", exact: true }).click();
+  const customEditor = dialog.getByRole("textbox", {
+    name: "JavaScript code",
+    exact: true,
+  });
+  await customEditor.focus();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.insertText(
+    "const response = getResponseById(responses[0].id);\nreturn response;",
+  );
+  await expect(dialog.locator(".squiggly-error")).toHaveCount(0, {
+    timeout: 30000,
+  });
+  await dialog
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(dialog).not.toBeVisible();
+  const saved = config.projects[0].features[0].endpoints[0].scenarios[0];
+  expect(saved.responseInterceptor).toContain(
+    "response.body.login_uri = requestContext.mockmanUri",
+  );
+  expect(saved.requestInterceptor).toContain("return request;");
 });

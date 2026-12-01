@@ -554,7 +554,7 @@ export default function App() {
                     </Button>
                   </div>
                   <datalist id="fallback-server-options">
-                    {forwarding.data?.servers.map((server) => (
+                    {forwarding.data?.servers?.map((server) => (
                       <option key={server.url} value={server.url}>
                         {server.name}
                       </option>

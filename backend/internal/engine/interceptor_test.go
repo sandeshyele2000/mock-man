@@ -91,3 +91,15 @@ func TestRequestContextIsImmutable(t *testing.T) {
 		t.Fatalf("custom behavior context: %s %v", plan.Response.Body, err)
 	}
 }
+
+func TestRequestInterceptorEncodedPath(t *testing.T) {
+	original := Request{Method: "GET", Path: "/files/a/b", RawPath: "/files/a%2Fb"}
+	preserved, err := InterceptRequest("return request;", original)
+	if err != nil || preserved.RawPath != original.RawPath {
+		t.Fatalf("raw path lost: %+v %v", preserved, err)
+	}
+	changed, err := InterceptRequest("request.path = '/other'; return request;", original)
+	if err != nil || changed.RawPath != "" || changed.Path != "/other" {
+		t.Fatalf("stale raw path retained: %+v %v", changed, err)
+	}
+}

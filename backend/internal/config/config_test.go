@@ -76,3 +76,21 @@ func TestPayloadLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicMockOrigin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		origin string
+		valid  bool
+	}{
+		{"", true}, {"https://public.example/mockman-mock/", true},
+		{"ftp://public.example", false}, {"https://public.example/?token=secret", false},
+		{"https://user:secret@public.example", false}, {"/relative", false},
+	} {
+		t.Setenv("MOCK_ORIGIN", tc.origin)
+		_, err := Load()
+		if (err == nil) != tc.valid {
+			t.Errorf("MOCK_ORIGIN=%q: %v", tc.origin, err)
+		}
+	}
+}

@@ -54,7 +54,7 @@ func openStore(ctx context.Context, cfg config.Config) (*storage.Store, error) {
 }
 
 func newServers(cfg config.Config, store *storage.Store) []*http.Server {
-	mock := runtime.CORS(runtime.Handler(store), cfg.MockAllowedOrigins)
+	mock := runtime.CORS(runtime.Handler(store, cfg.MockOrigin), cfg.MockAllowedOrigins)
 	adminHandler := admin.Server{Store: store, Origin: cfg.AdminOrigin, DashboardOrigin: cfg.DashboardOrigin, Runtime: mock, MaxResponseBytes: int64(cfg.MaxResponseMiB) << 20, MaxImportBytes: int64(cfg.MaxImportMiB) << 20}.Handler()
 	return []*http.Server{
 		{Addr: cfg.AdminAddr, Handler: adminHandler, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute},

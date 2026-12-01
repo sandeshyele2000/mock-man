@@ -5,7 +5,7 @@ test.beforeEach(async ({ request }) => {
   await seedWorkspace(request);
 });
 
-test("pause mocking, import features with picker and drop, and persist dark mode", async ({
+test("disable endpoints, import features with picker and drop, and persist dark mode", async ({
   page,
   request,
 }) => {
@@ -53,13 +53,13 @@ test("pause mocking, import features with picker and drop, and persist dark mode
     expect(saved.ok()).toBeTruthy();
     await page.goto("/");
     await expect(page.getByLabel("Global mocking")).toHaveCount(0);
-    await page.getByLabel("Feature mocking").locator("..").click();
-    await expect(page.getByLabel("Feature mocking")).not.toBeChecked();
+    await page.getByLabel("Mocking enabled").locator("..").click();
+    await expect(page.getByLabel("Mocking enabled")).not.toBeChecked();
     expect((await mockRequest()).status()).toBe(404);
     await page.reload();
-    await expect(page.getByLabel("Feature mocking")).not.toBeChecked();
-    await page.getByLabel("Feature mocking").locator("..").click();
-    await expect(page.getByLabel("Feature mocking")).toBeChecked();
+    await expect(page.getByLabel("Mocking enabled")).not.toBeChecked();
+    await page.getByLabel("Mocking enabled").locator("..").click();
+    await expect(page.getByLabel("Mocking enabled")).toBeChecked();
     expect((await mockRequest()).status()).not.toBe(404);
 
     await expect(
@@ -204,13 +204,13 @@ test("shared routes use the selected feature in Try request and curl examples", 
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await page.getByRole("tab", { name: "Connect", exact: true }).click();
     await expect(page.locator(".curl")).toContainText(
-      "X-Mock-Feature: billing",
+      `/mockman-mock/${project.id}/billing${endpoint.path}`,
     );
     await page.getByRole("tab", { name: /^Request logs/ }).click();
     await page.locator(".log-row").first().locator("summary").click();
     await expect(page.locator(".log-row").first()).toContainText("billing");
-    await page.getByLabel("Feature mocking").locator("..").click();
-    await expect(page.getByLabel("Feature mocking")).not.toBeChecked();
+    await page.getByLabel("Mocking enabled").locator("..").click();
+    await expect(page.getByLabel("Mocking enabled")).not.toBeChecked();
     expect((await mock("billing")).status()).toBe(404);
     const fallback = await mock();
     expect(fallback.status()).toBe(200);

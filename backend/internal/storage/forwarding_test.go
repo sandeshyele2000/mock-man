@@ -94,3 +94,20 @@ func TestForwardingSettingsAndFallback(t *testing.T) {
 		t.Fatalf("disabled fallback should return 404, got %d", w.Code)
 	}
 }
+
+func TestFallbackPreservesEncodedPath(t *testing.T) {
+	s := testStore(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(r.URL.RequestURI())) }))
+	defer upstream.Close()
+	if err := s.SetForwarding(context.Background(), upstream.URL); err != nil {
+		t.Fatal(err)
+	}
+	handler := mockruntime.Handler(s)
+	for _, path := range []string{"/mockman-mock/missing/feature/files/a%2Fb", "/mockman-mock%2Fmissing%2Ffeature%2Ffiles/a%2Fb"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "http://mock.test"+path+"?x=a%2Bb&mockmanSession=isolated", nil))
+		if w.Code != 200 || w.Body.String() != "/files/a%2Fb?x=a%2Bb" {
+			t.Fatalf("encoded URL changed: %d %s", w.Code, w.Body)
+		}
+	}
+}
