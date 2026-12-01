@@ -160,11 +160,37 @@ func scenarioWithoutLayout(scenario engine.Scenario) engine.Scenario {
 func (s *Store) Match(ctx context.Context, project, environment, session string, request engine.Request) (engine.Plan, error) {
 	var plan engine.Plan
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		match, err := selectLockedMatch(ctx, tx, project, environment, request)
+		match, common, err := selectRuntimeMatch(ctx, tx, project, environment, request)
 		if err != nil {
 			return err
 		}
+		if common {
+			project = match.Project
+		}
 		request.Feature = match.Feature
+		if match.Scenario.Behavior == "javascript" || match.Scenario.Behavior == "flow" || match.Scenario.RequestInterceptorEnabled || match.Scenario.ResponseInterceptorEnabled {
+			var rows []entityRow
+			if err := tx.Table("responses").Select("id,body").Where("project_id = ? AND endpoint_id = ?", project, match.Endpoint.ID).Find(&rows).Error; err != nil {
+				return err
+			}
+			bodies := make(map[string]json.RawMessage, len(rows))
+			for _, row := range rows {
+				bodies[row.ID] = row.Body
+			}
+			for i := range match.Endpoint.Responses {
+				match.Endpoint.Responses[i].Body = bodies[match.Endpoint.Responses[i].ID]
+			}
+		}
+		if match.Scenario.MockingDisabled {
+			plan = engine.Plan{Match: match, Common: common}
+			return nil
+		}
+		if match.Scenario.RequestInterceptorEnabled {
+			request, err = engine.InterceptRequest(match.Scenario.RequestInterceptor, request, match.Endpoint.Responses...)
+			if err != nil {
+				return fmt.Errorf("%w: %v", engine.ErrScriptExecution, err)
+			}
+		}
 		if err := checkAttemptCapacity(ctx, tx, project, environment, session, match); err != nil {
 			return err
 		}
@@ -187,6 +213,10 @@ func (s *Store) Match(ctx context.Context, project, environment, session string,
 			}
 		} else {
 			plan = engine.Resolve(match, attempt)
+		}
+		plan.Common = common
+		if match.Scenario.RequestInterceptorEnabled {
+			plan.InterceptedRequest = &request
 		}
 		if plan.Response.Body == nil {
 			var saved entityRow
@@ -225,7 +255,10 @@ func selectLockedMatch(ctx context.Context, tx *gorm.DB, project, environment st
 		return engine.Match{}, ErrContext
 	}
 	var routes []struct{ ID, FeatureID, Path string }
-	q := tx.Table("endpoints AS e").Select("e.id,e.feature_id,e.path").Joins("JOIN features f ON f.project_id=e.project_id AND f.id=e.feature_id").Where("e.project_id = ? AND e.method = ? AND (e.path = ? OR e.path LIKE '%/:%') AND (e.document->>'enabled')::boolean AND NOT COALESCE((f.document->>'mockingDisabled')::boolean,false)", project, request.Method, request.Path)
+	q := tx.Table("endpoints AS e").Select("e.id,e.feature_id,e.path").Joins("JOIN features f ON f.project_id=e.project_id AND f.id=e.feature_id").Where("e.project_id = ? AND e.method = ? AND (e.path = ? OR e.path LIKE '%/:%') AND (e.document->>'enabled')::boolean", project, request.Method, request.Path)
+	if !request.URLRouting {
+		q = q.Where("NOT COALESCE((f.document->>'mockingDisabled')::boolean,false)")
+	}
 	if request.Feature != "" {
 		q = q.Where("e.feature_id = ?", request.Feature)
 	}
@@ -372,4 +405,29 @@ func (s *Store) Cleanup(ctx context.Context) error {
 		_, err := gorm.G[requestLog](tx).Where("created_at < now() - interval '7 days'").Delete(ctx)
 		return err
 	})
+}
+
+// Common rules use existing endpoint switches and feature pause switches.
+// Only a genuine non-match falls through; ambiguity and storage errors surface.
+func selectRuntimeMatch(ctx context.Context, tx *gorm.DB, project, environment string, request engine.Request) (engine.Match, bool, error) {
+	if request.URLRouting {
+		settings, err := (&Store{DB: tx}).Forwarding(ctx)
+		if err != nil {
+			return engine.Match{}, false, err
+		}
+		if settings.CommonProjectID != "" {
+			shared := request
+			shared.Feature, shared.Scenario, shared.URLRouting = "", "", false
+			match, err := selectLockedMatch(ctx, tx, settings.CommonProjectID, environment, shared)
+			if err == nil {
+				match.Project = settings.CommonProjectID
+				return match, true, nil
+			}
+			if !errors.Is(err, engine.ErrNoMatch) && !errors.Is(err, ErrContext) {
+				return engine.Match{}, false, err
+			}
+		}
+	}
+	match, err := selectLockedMatch(ctx, tx, project, environment, request)
+	return match, false, err
 }

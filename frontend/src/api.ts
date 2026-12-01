@@ -42,3 +42,5 @@ export const loadConfig = () =>
   api<
     paths["/api/config"]["get"]["responses"][200]["content"]["application/json"]
   >("/api/config");
+
+export type ForwardingSettings = components["schemas"]["ForwardingSettings"];

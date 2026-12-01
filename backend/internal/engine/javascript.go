@@ -47,18 +47,22 @@ type flowRequest struct {
 }
 
 type flowInput struct {
-	Request     flowRequest      `json:"request"`
-	Responses   []scriptResponse `json:"responses"`
-	Attempt     int64            `json:"attempt"`
-	Session     string           `json:"session"`
-	Environment string           `json:"environment"`
-	Data        any              `json:"data"`
+	RequestContext *RequestContext  `json:"requestContext"`
+	Request        flowRequest      `json:"request"`
+	Responses      []scriptResponse `json:"responses"`
+	Attempt        int64            `json:"attempt"`
+	Session        string           `json:"session"`
+	Environment    string           `json:"environment"`
+	Data           any              `json:"data"`
 }
 
 type scriptResponse struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status int    `json:"status"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers"`
+	Body    json.RawMessage   `json:"body"`
+	DelayMS int               `json:"delayMs"`
 }
 
 type customHTTPResponse struct {
@@ -104,7 +108,7 @@ func runJavaScript(code string, input flowInput) (result javaScriptResult, err e
 	})
 	defer timer.Stop()
 
-	script := "(function(input, _, moment) { 'use strict'; const request = input.request; const responses = input.responses; const attempt = input.attempt; const session = input.session; const environment = input.environment;\n" + code + "\n})(JSON.parse(" + strconv.Quote(string(inputJSON)) + "), _, moment)"
+	script := "(function(input, _, moment) { 'use strict'; const requestContext = Object.freeze(input.requestContext || {}); const request = input.request; const responses = input.responses; const getResponseById = (id) => { const found = responses.find(response => response.id === id); if (!found) throw new Error(\"Unknown response ID: \" + id); return JSON.parse(JSON.stringify(found)); }; const attempt = input.attempt; const session = input.session; const environment = input.environment;\n" + code + "\n})(JSON.parse(" + strconv.Quote(string(inputJSON)) + "), _, moment)"
 	value, err := vm.RunString(script)
 	if err != nil {
 		return result, fmt.Errorf("JavaScript node: %w", err)
@@ -118,6 +122,14 @@ func runJavaScript(code string, input flowInput) (result javaScriptResult, err e
 	}
 	if len(encoded) > maxJavaScriptBytes {
 		return result, errors.New("JavaScript output exceeds 1 MiB")
+	}
+	// A complete HTTP response can be returned directly or as { response }.
+	var direct map[string]json.RawMessage
+	if json.Unmarshal(encoded, &direct) == nil && direct["status"] != nil {
+		encoded, err = json.Marshal(map[string]json.RawMessage{"response": encoded})
+		if err != nil {
+			return result, err
+		}
 	}
 	if err := json.Unmarshal(encoded, &result); err != nil {
 		return result, errors.New("JavaScript node must return an object")
@@ -153,10 +165,11 @@ func newFlowInput(request Request, attempt int64, session, environment string, d
 			continue
 		}
 		responses = append(responses, scriptResponse{
-			ID: response.ID, Name: response.Name, Status: response.Status,
+			ID: response.ID, Name: response.Name, Status: response.Status, Headers: response.Headers, Body: response.Body, DelayMS: response.DelayMS,
 		})
 	}
 	return flowInput{
+		RequestContext: request.Context,
 		Request: flowRequest{
 			Method: request.Method, Path: request.Path, Scenario: request.Scenario, Feature: request.Feature,
 			Query: request.Query, Headers: request.Headers, Body: request.Body,

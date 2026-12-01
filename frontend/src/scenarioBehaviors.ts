@@ -5,3 +5,6 @@ export const behaviors = {
   sequence: "Response sequence",
   javascript: "Custom",
 };
+
+export const defaultRequestInterceptor = "return request;";
+export const defaultResponseInterceptor = "return response;";

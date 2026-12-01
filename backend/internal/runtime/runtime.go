@@ -6,17 +6,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mockman/internal/engine"
 	"mockman/internal/storage"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
 	"time"
 )
 
 const MaxRequestBytes = 1 << 20
 
 func Context(r *http.Request) (project, env, session string, err error) {
+	if strings.HasPrefix(r.URL.Path, "/mockman-mock/") {
+		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/mockman-mock/"), "/", 3)
+		if len(parts) != 3 || !engine.ValidID(parts[0]) || !engine.ValidID(parts[1]) {
+			return "", "", "", errors.New("invalid mock URL")
+		}
+		r = r.Clone(r.Context())
+		r.Header.Set("X-Mock-Project", parts[0])
+		r.Header.Set("X-Mock-Feature", parts[1])
+	}
 	project = r.Header.Get("X-Mock-Project")
 	if project == "" {
 		project = "demo"
@@ -25,7 +38,10 @@ func Context(r *http.Request) (project, env, session string, err error) {
 	if env == "" {
 		env = "development"
 	}
-	session = r.Header.Get("X-Mock-Session")
+	session = r.URL.Query().Get("mockmanSession")
+	if session == "" {
+		session = r.Header.Get("X-Mock-Session")
+	}
 	if session == "" {
 		session = "default"
 	}
@@ -71,11 +87,73 @@ func serveMockRequest(w http.ResponseWriter, r *http.Request, store *storage.Sto
 		fail(w, http.StatusRequestEntityTooLarge, err)
 		return
 	}
-	request := engine.Request{Method: r.Method, Path: r.URL.Path, Scenario: r.Header.Get("X-Mock-Scenario"), Feature: r.Header.Get("X-Mock-Feature"), Query: r.URL.Query(), Headers: r.Header, Body: body, RawBody: raw}
+	path, feature := r.URL.Path, r.Header.Get("X-Mock-Feature")
+	if strings.HasPrefix(path, "/mockman-mock/") {
+		parts := strings.SplitN(strings.TrimPrefix(path, "/mockman-mock/"), "/", 3)
+		feature, path = parts[1], "/"+parts[2]
+	}
+	query := r.URL.Query()
+	query.Del("mockmanSession")
+	request := engine.Request{URLRouting: strings.HasPrefix(r.URL.Path, "/mockman-mock/"), Method: r.Method, Path: path, Scenario: r.Header.Get("X-Mock-Scenario"), Feature: feature, Query: query, Headers: r.Header, Body: body, RawBody: raw}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	origin := scheme + "://" + r.Host
+	request.Context = &engine.RequestContext{
+		ProjectID: project, FeatureID: feature, Session: session, APIPath: path,
+		OriginalURL: origin + r.URL.RequestURI(),
+		MockmanURI:  origin + "/mockman-mock/" + project + "/" + feature + "/",
+	}
 	plan, err := allocateResponse(r.Context(), store, project, environment, session, request)
 	if err != nil {
+		if request.URLRouting && (errors.Is(err, engine.ErrNoMatch) || errors.Is(err, storage.ErrContext)) {
+			settings, loadErr := store.Forwarding(r.Context())
+			if loadErr != nil {
+				writeMatchFailure(w, loadErr)
+				return
+			}
+			if settings.SelectedURL != "" {
+				forwardRequest(w, r, request, engine.Scenario{ForwardURL: settings.SelectedURL})
+				return
+			}
+		}
 		writeMatchFailure(w, err)
 		return
+	}
+	scenario := plan.Match.Scenario
+	if plan.InterceptedRequest != nil {
+		request = *plan.InterceptedRequest
+	} else if scenario.RequestInterceptorEnabled {
+		request, err = engine.InterceptRequest(scenario.RequestInterceptor, request, plan.Match.Endpoint.Responses...)
+		if err != nil {
+			fail(w, 502, err)
+			return
+		}
+	}
+	if scenario.MockingDisabled {
+		if scenario.ForwardURL == "" || plan.Common {
+			settings, err := store.Forwarding(r.Context())
+			if err != nil {
+				writeMatchFailure(w, err)
+				return
+			}
+			scenario.ForwardURL = settings.SelectedURL
+		}
+		if scenario.ForwardURL == "" {
+			fail(w, http.StatusBadGateway, errors.New("select an upstream forwarding server"))
+			return
+		}
+		forwardRequest(w, r, request, scenario, plan.Match.Endpoint.Responses...)
+		return
+	}
+
+	if scenario.ResponseInterceptorEnabled {
+		plan.Response, err = engine.InterceptResponse(scenario.ResponseInterceptor, request, plan.Response, plan.Match.Endpoint.Responses...)
+		if err != nil {
+			fail(w, 502, err)
+			return
+		}
 	}
 	writeMockResponse(w, r, plan)
 }
@@ -148,4 +226,63 @@ func fail(w http.ResponseWriter, status int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+func forwardRequest(w http.ResponseWriter, r *http.Request, request engine.Request, scenario engine.Scenario, responses ...engine.Response) {
+	target, parseErr := url.Parse(scenario.ForwardURL)
+	if parseErr != nil || target.Host == "" {
+		fail(w, 502, errors.New("invalid forwarding destination"))
+		return
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	forwarded := r.Clone(ctx)
+	forwarded.URL.Path, forwarded.URL.RawPath, forwarded.URL.RawQuery = request.Path, "", request.Query.Encode()
+	forwarded.Method, forwarded.Header = request.Method, request.Headers.Clone()
+	forwarded.Host = target.Host
+	forwarded.Body = io.NopCloser(bytes.NewReader(request.RawBody))
+	forwarded.ContentLength = int64(len(request.RawBody))
+	for key := range forwarded.Header {
+		if strings.HasPrefix(strings.ToLower(key), "x-mock-") {
+			forwarded.Header.Del(key)
+		}
+	}
+	if scenario.ResponseInterceptorEnabled {
+		// Let Transport negotiate/decode gzip so scripts receive JSON, not bytes.
+		forwarded.Header.Del("Accept-Encoding")
+		proxy.ModifyResponse = func(upstream *http.Response) error {
+			raw, err := io.ReadAll(io.LimitReader(upstream.Body, MaxRequestBytes+1))
+			upstream.Body.Close()
+			if err != nil {
+				return err
+			}
+			if len(raw) > MaxRequestBytes {
+				return fmt.Errorf("upstream response exceeds 1 MiB")
+			}
+			headers := map[string]string{}
+			for key := range upstream.Header {
+				switch http.CanonicalHeaderKey(key) {
+				case "Content-Length", "Transfer-Encoding", "Connection", "Trailer", "Upgrade", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization":
+					continue
+				}
+				headers[key] = upstream.Header.Get(key)
+			}
+			result, err := engine.InterceptResponse(scenario.ResponseInterceptor, request, engine.Response{Status: upstream.StatusCode, Headers: headers, Body: raw}, responses...)
+			if err != nil {
+				return err
+			}
+			upstream.StatusCode = result.Status
+			upstream.Header = make(http.Header)
+			for key, value := range result.Headers {
+				upstream.Header.Set(key, value)
+			}
+			upstream.Header.Del("Content-Length")
+			upstream.ContentLength = int64(len(result.Body))
+			upstream.Body = io.NopCloser(bytes.NewReader(result.Body))
+			return nil
+		}
+	}
+	proxy.ServeHTTP(w, forwarded)
+	return
 }

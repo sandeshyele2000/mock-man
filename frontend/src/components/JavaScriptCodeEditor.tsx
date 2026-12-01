@@ -22,14 +22,15 @@ type MockmanRequest = {
   headers: Record<string, string[]>;
   body: any;
 };
-type MockmanResponseOption = { id: string; name: string; status: number };
+type MockmanResponseOption = MockmanHttpResponse & { id: string; name: string };
 type MockmanHttpResponse = {
   status: number;
   headers?: Record<string, string>;
-  body: unknown;
+  body: any;
   delayMs?: number;
 };
 type MockmanResult =
+  | MockmanHttpResponse
   | { responseId: string }
   | { response: MockmanHttpResponse };
 interface MockmanMoment {
@@ -74,12 +75,23 @@ interface MockmanLodash {
   camelCase(value: string): string;
   startCase(value: string): string;
 }
+type MockmanRequestContext = Readonly<{
+ projectId: string;
+ featureId: string;
+ mockmanUri: string;
+ originalUrl: string;
+ apiPath: string;
+ session: string;
+}>;
+declare const requestContext: MockmanRequestContext;
 declare const request: MockmanRequest;
 declare const responses: MockmanResponseOption[];
+declare function getResponseById(id: string): MockmanResponseOption;
 declare const attempt: number;
 declare const session: string;
 declare const environment: string;
 declare const input: {
+  requestContext: MockmanRequestContext;
   request: MockmanRequest;
   responses: MockmanResponseOption[];
   attempt: number;

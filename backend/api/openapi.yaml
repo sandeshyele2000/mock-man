@@ -10,6 +10,39 @@ info:
 servers:
   - url: http://127.0.0.1:8080
 paths:
+  /api/forwarding:
+    get:
+      summary: List upstream servers and the workspace fallback selection
+      responses:
+        '200':
+          description: Forwarding settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForwardingSettings'
+    put:
+      summary: Set the workspace fallback HTTP/HTTPS URL (empty string disables fallback)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                commonProjectId:
+                  type: string
+                  description: Project whose enabled rules apply before caller-specific rules; empty disables.
+                selectedUrl:
+                  type: string
+      responses:
+        '200':
+          description: Updated forwarding settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForwardingSettings'
+        '422':
+          description: Invalid HTTP/HTTPS forwarding URL
   /api/config:
     get:
       responses:
@@ -1050,6 +1083,24 @@ paths:
           description: Admin origin rejected
 components:
   schemas:
+    ForwardingSettings:
+      type: object
+      required: [servers, selectedUrl]
+      properties:
+        commonProjectId:
+          type: string
+        selectedUrl:
+          type: string
+        servers:
+          type: array
+          items:
+            type: object
+            required: [name, url]
+            properties:
+              name:
+                type: string
+              url:
+                type: string
     ProjectMutationResult:
       type: object
       required:
@@ -1277,6 +1328,22 @@ components:
         - priority
         - conditions
       properties:
+        mockingDisabled:
+          type: boolean
+        requestInterceptorEnabled:
+          type: boolean
+        responseInterceptorEnabled:
+          type: boolean
+        requestInterceptor:
+          type: string
+          maxLength: 32768
+        responseInterceptor:
+          type: string
+          maxLength: 32768
+        forwardUrl:
+          type: string
+          description: Absolute upstream base URL used when scenario mocking is disabled.
+
         id:
           type: string
         name:

@@ -1,0 +1,75 @@
+{
+  "format": "mockman-feature",
+  "version": 1,
+  "feature": {
+    "id": "common-sso-auth",
+    "name": "Common SSO auth \u2014 login_uri interceptor",
+    "mockingDisabled": false,
+    "endpoints": [
+      {
+        "id": "sso-auth-get",
+        "name": "SSO auth (GET)",
+        "method": "GET",
+        "path": "/sso/auth",
+        "enabled": true,
+        "responses": [],
+        "scenarios": [
+          {
+            "id": "sso-auth-interceptor-get",
+            "name": "Forward and rewrite login_uri",
+            "revision": "",
+            "behavior": "always",
+            "count": 0,
+            "responseIds": [],
+            "exhaustion": "repeat",
+            "priority": 0,
+            "conditions": [],
+            "mockingDisabled": true,
+            "requestInterceptorEnabled": false,
+            "responseInterceptorEnabled": true,
+            "requestInterceptor": "return request;",
+            "responseInterceptor": "response.body.login_uri = requestContext.mockmanUri;\nreturn response;",
+            "forwardUrl": ""
+          }
+        ],
+        "active": {
+          "development": "sso-auth-interceptor-get",
+          "staging": "sso-auth-interceptor-get",
+          "production": "sso-auth-interceptor-get"
+        }
+      },
+      {
+        "id": "sso-auth-post",
+        "name": "SSO auth (POST)",
+        "method": "POST",
+        "path": "/sso/auth",
+        "enabled": true,
+        "responses": [],
+        "scenarios": [
+          {
+            "id": "sso-auth-interceptor-post",
+            "name": "Forward and rewrite login_uri",
+            "revision": "",
+            "behavior": "always",
+            "count": 0,
+            "responseIds": [],
+            "exhaustion": "repeat",
+            "priority": 0,
+            "conditions": [],
+            "mockingDisabled": true,
+            "requestInterceptorEnabled": false,
+            "responseInterceptorEnabled": true,
+            "requestInterceptor": "return request;",
+            "responseInterceptor": "response.body.login_uri = requestContext.mockmanUri;\nreturn response;",
+            "forwardUrl": ""
+          }
+        ],
+        "active": {
+          "development": "sso-auth-interceptor-post",
+          "staging": "sso-auth-interceptor-post",
+          "production": "sso-auth-interceptor-post"
+        }
+      }
+    ]
+  }
+}

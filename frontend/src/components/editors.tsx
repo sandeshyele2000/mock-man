@@ -30,7 +30,11 @@ import { Button } from "./ui/button";
 import { JsonPreview } from "./JsonPreview";
 import { SelectField } from "./ui/select";
 import { generateId as id } from "../id";
-import { behaviors } from "../scenarioBehaviors";
+import {
+  behaviors,
+  defaultRequestInterceptor,
+  defaultResponseInterceptor,
+} from "../scenarioBehaviors";
 export { behaviors } from "../scenarioBehaviors";
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 const JavaScriptCodeEditor = lazy(() =>
@@ -366,23 +370,39 @@ export function ResponseForm({
 export function ScenarioForm({
   value,
   responses,
+  forwardUrls = [],
+  forwardServers = [],
   onSave,
   busy,
   theme,
 }: {
   value?: Scenario;
   responses: Response[];
+  forwardUrls?: string[];
+  forwardServers?: { name: string; url: string }[];
   onSave: (v: Scenario) => void;
   busy: boolean;
   theme: "light" | "dark";
 }) {
+  const [settings, setSettings] = useState({
+    mockingDisabled: value?.mockingDisabled ?? responses.length === 0,
+    requestInterceptorEnabled: value?.requestInterceptorEnabled ?? false,
+    responseInterceptorEnabled: value?.responseInterceptorEnabled ?? false,
+    requestInterceptor: value?.requestInterceptor?.trim()
+      ? value.requestInterceptor
+      : defaultRequestInterceptor,
+    responseInterceptor: value?.responseInterceptor?.trim()
+      ? value.responseInterceptor
+      : defaultResponseInterceptor,
+    forwardUrl: value?.forwardUrl || "",
+  });
   const [name, setName] = useState(value?.name || "");
   const [behavior, setBehavior] = useState<Scenario["behavior"]>(
     value?.behavior || "always",
   );
   const [count, setCount] = useState(value?.count ?? 3);
   const [ids, setIds] = useState<string[]>(
-    value?.responseIds || [responses[0]?.id || ""],
+    value?.responseIds || (responses[0] ? [responses[0].id] : []),
   );
   const [exhaustion, setExhaustion] = useState<Scenario["exhaustion"]>(
     value?.exhaustion || "repeat",
@@ -393,8 +413,12 @@ export function ScenarioForm({
   );
   const [code, setCode] = useState(
     value?.code ||
-      'const expiresAt = _.get(request.body, "expiresAt");\nconst expired = expiresAt && moment(expiresAt).isBefore(moment());\nconst chosen = input.responses.find((response) => response.name === (expired ? "Expired" : "Active"));\nreturn { responseId: chosen?.id ?? input.responses[0]?.id };',
+      'const expiresAt = _.get(request.body, "expiresAt");\nconst expired = expiresAt && moment(expiresAt).isBefore(moment());\nconst chosen = input.responses.find((response) => response.name === (expired ? "Expired" : "Active"));\nreturn getResponseById(chosen?.id ?? responses[0].id);',
   );
+  const interceptorOnly =
+    settings.mockingDisabled &&
+    behavior === "always" &&
+    ids.filter(Boolean).length === 0;
   const responseSelect = (i: number, label: string) => (
     <Field key={i} label={label}>
       <SelectField
@@ -407,6 +431,11 @@ export function ScenarioForm({
           })
         }
         placeholder="Select a response"
+        emptyOptionLabel={
+          settings.mockingDisabled && behavior === "always"
+            ? "None — interceptor only"
+            : undefined
+        }
         options={responses.map((r) => ({
           value: r.id,
           label: `${r.name} · ${r.status}`,
@@ -419,12 +448,13 @@ export function ScenarioForm({
       busy={busy}
       onSave={() =>
         onSave({
+          ...settings,
           id: value?.id || id(),
           name,
           revision: value?.revision || "",
           behavior,
           count: behavior === "javascript" ? 0 : count,
-          responseIds: ids,
+          responseIds: ids.filter(Boolean),
           exhaustion,
           priority,
           conditions,
@@ -441,10 +471,147 @@ export function ScenarioForm({
           placeholder="e.g. Retry then succeed"
         />
       </Field>
-      <Field label="Behavior">
+
+      {(
+        [
+          "requestInterceptorEnabled",
+          "responseInterceptorEnabled",
+          "mockingDisabled",
+        ] as const
+      ).map((key) => (
+        <label className="toggle" key={key}>
+          <input
+            type="checkbox"
+            checked={key === "mockingDisabled" ? !settings[key] : settings[key]}
+            onChange={(e) =>
+              setSettings({
+                ...settings,
+                [key]:
+                  key === "mockingDisabled"
+                    ? !e.target.checked
+                    : e.target.checked,
+              })
+            }
+          />
+          <span />
+          {key === "mockingDisabled"
+            ? "Mocking"
+            : key === "requestInterceptorEnabled"
+              ? "Request interceptor"
+              : "Response interceptor"}
+        </label>
+      ))}
+      {!settings.mockingDisabled && (
+        <p>Returns the configured mocked response.</p>
+      )}
+      <Field
+        label="Forward to"
+        hint="When mocking is off, use this URL or leave empty for the selected server. Common rules always use the selected server."
+      >
         <SelectField
-          value={behavior}
+          value={
+            forwardServers.some((server) => server.url === settings.forwardUrl)
+              ? settings.forwardUrl
+              : "custom"
+          }
+          onValueChange={(url) =>
+            setSettings({
+              ...settings,
+              forwardUrl: url === "custom" ? "" : url,
+            })
+          }
+          options={[
+            ...forwardServers.map((server) => ({
+              value: server.url,
+              label: server.name,
+            })),
+            { value: "custom", label: "Custom URL" },
+          ]}
+        />
+        <input
+          type="url"
+          list="forward-destinations"
+
+          placeholder="https://api.example.com"
+          value={settings.forwardUrl}
+          onChange={(e) =>
+            setSettings({ ...settings, forwardUrl: e.target.value })
+          }
+        />
+        <datalist id="forward-destinations">
+          {forwardServers.map((server) => (
+            <option key={server.url} value={server.url}>
+              {server.name}
+            </option>
+          ))}
+          {forwardUrls
+            .filter(
+              (url) => !forwardServers.some((server) => server.url === url),
+            )
+            .map((url) => (
+              <option key={url} value={url} />
+            ))}
+        </datalist>
+      </Field>
+      {(["request", "response"] as const).map(
+        (kind) =>
+          settings[
+            kind === "request"
+              ? "requestInterceptorEnabled"
+              : "responseInterceptorEnabled"
+          ] && (
+            <Field
+              key={kind}
+              label={
+                kind === "request"
+                  ? "Request interceptor JavaScript"
+                  : "Response interceptor JavaScript"
+              }
+              hint={
+                kind === "request"
+                  ? "Edit request.method, path, query, headers or body; optionally return request. requestContext holds the immutable original caller context. getResponseById(id) returns a full saved response."
+                  : "Edit response.status, headers or body and return response. requestContext.mockmanUri is the original caller’s Mockman base URL. getResponseById(id) returns a saved response."
+              }
+            >
+              <textarea
+                required
+                rows={8}
+                value={
+                  settings[
+                    kind === "request"
+                      ? "requestInterceptor"
+                      : "responseInterceptor"
+                  ]
+                }
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    [kind === "request"
+                      ? "requestInterceptor"
+                      : "responseInterceptor"]: e.target.value,
+                  })
+                }
+              />
+            </Field>
+          ),
+      )}
+      <Field
+        label="Behavior"
+        hint={
+          settings.mockingDisabled
+            ? "Mocking is off: requests are forwarded. Interceptor only needs no mock responses."
+            : undefined
+        }
+      >
+        <SelectField
+          value={interceptorOnly ? "interceptorOnly" : behavior}
           onValueChange={(value) => {
+            if (value === "interceptorOnly") {
+              setBehavior("always");
+              setIds([]);
+              setSettings({ ...settings, mockingDisabled: true });
+              return;
+            }
             const b = value as Scenario["behavior"];
             setBehavior(b);
             setIds(
@@ -458,10 +625,16 @@ export function ScenarioForm({
                     ],
             );
           }}
-          options={Object.entries(behaviors).map(([value, label]) => ({
-            value,
-            label,
-          }))}
+          options={[
+            {
+              value: "interceptorOnly",
+              label: "Interceptor only (forward request)",
+            },
+            ...Object.entries(behaviors).map(([value, label]) => ({
+              value,
+              label,
+            })),
+          ]}
         />
       </Field>
       {(behavior === "failFirst" || behavior === "failAfter") && (
@@ -489,12 +662,14 @@ export function ScenarioForm({
           </div>
         </>
       )}
-      {behavior === "always" && responseSelect(0, "Response")}
+      {behavior === "always" &&
+        !interceptorOnly &&
+        responseSelect(0, "Response")}
       {behavior === "javascript" && (
         <>
           <Field
             label="JavaScript code"
-            hint="Code runs inside a function; use return directly. Available globals: request, input, responses, attempt, session, environment, _, moment. Return { responseId } or { response: { status, headers, body, delayMs } }."
+            hint="Code runs inside a function; use return directly. Available globals: requestContext, request, input, responses, getResponseById, attempt, session, environment, _, moment. Responses include status, headers, body and delayMs. Modify and return getResponseById(id), or return { responseId } or { response }."
           >
             <Suspense
               fallback={

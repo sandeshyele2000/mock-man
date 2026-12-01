@@ -7,6 +7,7 @@ type SelectOption = { value: string; label: string };
 
 export function SelectField({
   value,
+  disabled,
   onValueChange,
   options,
   id,
@@ -18,6 +19,7 @@ export function SelectField({
   "aria-label": ariaLabel,
 }: {
   value: string;
+  disabled?: boolean;
   onValueChange: (value: string) => void;
   options: SelectOption[];
   id?: string;
@@ -37,6 +39,7 @@ export function SelectField({
 
   return (
     <Select.Root
+      disabled={disabled}
       value={value || (emptyOptionLabel ? "__select_none__" : "")}
       onValueChange={(nextValue) =>
         onValueChange(nextValue === "__select_none__" ? "" : nextValue)

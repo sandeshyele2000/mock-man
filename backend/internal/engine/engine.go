@@ -92,6 +92,13 @@ type FlowConnection struct {
 	SourcePort string `json:"sourcePort,omitempty"`
 }
 type Scenario struct {
+	MockingDisabled            bool   `json:"mockingDisabled,omitempty"`
+	RequestInterceptorEnabled  bool   `json:"requestInterceptorEnabled,omitempty"`
+	ResponseInterceptorEnabled bool   `json:"responseInterceptorEnabled,omitempty"`
+	RequestInterceptor         string `json:"requestInterceptor,omitempty"`
+	ResponseInterceptor        string `json:"responseInterceptor,omitempty"`
+	ForwardURL                 string `json:"forwardUrl,omitempty"`
+
 	Version     int64       `json:"version,omitempty"`
 	ID          string      `json:"id"`
 	Name        string      `json:"name"`
@@ -105,7 +112,17 @@ type Scenario struct {
 	Flow        *FlowGraph  `json:"flow,omitempty"`
 	Code        string      `json:"code,omitempty"`
 }
+type RequestContext struct {
+	ProjectID   string `json:"projectId"`
+	FeatureID   string `json:"featureId"`
+	MockmanURI  string `json:"mockmanUri"`
+	OriginalURL string `json:"originalUrl"`
+	APIPath     string `json:"apiPath"`
+	Session     string `json:"session"`
+}
 type Request struct {
+	Context                         *RequestContext
+	URLRouting                      bool
 	Method, Path, Scenario, Feature string
 	Query                           url.Values
 	Headers                         http.Header
@@ -113,17 +130,20 @@ type Request struct {
 	RawBody                         []byte
 }
 type Match struct {
+	Project  string
 	Feature  string
 	Endpoint Endpoint
 	Scenario Scenario
 	Reason   string
 }
 type Plan struct {
-	Response     Response
-	Attempt      int64
-	Match        Match
-	NextNode     string
-	LastResponse string
+	Common             bool
+	InterceptedRequest *Request
+	Response           Response
+	Attempt            int64
+	Match              Match
+	NextNode           string
+	LastResponse       string
 }
 
 func Validate(config Config) error { return validateConfig(config) }
@@ -226,7 +246,7 @@ func SelectEndpoint(project Project, request Request) (Match, error) {
 	var selected *Endpoint
 	var featureID string
 	for _, feature := range project.Features {
-		if feature.MockingDisabled || (request.Feature != "" && feature.ID != request.Feature) {
+		if (feature.MockingDisabled && !request.URLRouting) || (request.Feature != "" && feature.ID != request.Feature) {
 			continue
 		}
 		var featureEndpoint *Endpoint

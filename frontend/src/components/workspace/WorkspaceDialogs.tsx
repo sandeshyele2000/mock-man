@@ -13,6 +13,7 @@ import { ResponseViewer } from "./ResponseViewer";
 import type { ModalState } from "./types";
 
 type Props = {
+  forwardServers?: { name: string; url: string }[];
   modal: ModalState | null;
   onOpenModal: (modal: ModalState | null) => void;
   project?: Project;
@@ -32,6 +33,7 @@ type Props = {
 };
 
 export function WorkspaceDialogs({
+  forwardServers,
   modal,
   onOpenModal,
   project,
@@ -158,8 +160,20 @@ export function WorkspaceDialogs({
       )}{" "}
       {modal.kind === "scenario" && endpoint && (
         <ScenarioForm
+          forwardServers={forwardServers}
           value={modal.value}
           responses={endpoint.responses}
+          forwardUrls={[
+            ...new Set(
+              project?.features.flatMap((f) =>
+                f.endpoints.flatMap((e) =>
+                  e.scenarios.flatMap((s) =>
+                    s.forwardUrl ? [s.forwardUrl] : [],
+                  ),
+                ),
+              ) ?? [],
+            ),
+          ]}
           onSave={onSaveScenario}
           busy={busy}
           theme={theme}

@@ -10,3 +10,5 @@ github.env
 frontend/*.tsbuildinfo
 /frontend/dist/
 /node_modules/
+
+/backend/internal/storage/servers.json

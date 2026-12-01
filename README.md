@@ -357,7 +357,6 @@ Send `X-Mock-Feature` with the feature **identifier** to target a specific featu
 ```sh
 curl -X POST http://your-host:9091/v1/agreements/acceptances \
   -H 'X-Mock-Project: demo' \
-  -H 'X-Mock-Environment: development' \
   -H 'X-Mock-Feature: agreements'
 ```
 
@@ -375,26 +374,17 @@ and trailing slashes. Within a feature, the matching path with the most literal
 segments wins. Equally specific matches return **409 Conflict**. Overlapping
 matches across features require `X-Mock-Feature`.
 
-The React Native SDK uses one global `feature` and string `routes`, for example:
-
-```ts
-startMockman({
-    project: 'demo',
-    feature: 'agreements',
-    routes: ['sso/auth', '/orders/:id'],
-});
-```
-
-Optional overrides default to `baseurl: 'http://mac-studio.getvymo.com:7799/mockman/'`,
-`environment: 'development'`, and `session: 'development'`. Routes accept an
-optional leading slash and preserve the actual request pathname and query.
-Route objects, per-route features and path mappings have been removed.
+Apps can call Mockman directly using
+`/mockman-mock/<project-id>/<feature-id>/<api-path>`. No SDK or Mockman routing
+headers are required; preserve the original API path, query, method, body and
+application headers. Add `mockmanSession` only when separate attempt counters
+are needed.
 
 Duplicate method/path pairs are allowed across features, but not within one
 feature. Endpoint IDs remain unique within a project to keep counters, resets,
 and logs isolated. Requests rejected for ambiguous or missing features do not
 consume attempts. Try request automatically targets the selected feature, and
-Connect/curl examples include its header. New logs include the resolved feature
+Connect/curl examples use URL-based routing. New logs include the resolved feature
 ID, and JavaScript scenarios can read it through `request.feature`.
 
 ## Request payload logs
@@ -409,3 +399,151 @@ Matching still uses the full accepted request (the existing 1 MiB request limit
 applies). Empty bodies and older entries without captured payloads are labeled
 separately. Payloads follow the existing log retention: at most 10,000 entries
 and seven days. Request headers are not captured.
+
+### Scenario interceptors and forwarding
+
+Call a scenario's endpoint using
+`/mockman-mock/<project-id>/<feature-id>/<actual-api-path>` on the mock server.
+Project and feature headers are unnecessary for this route. The environment
+defaults to `development`; existing environment, session and scenario override
+headers remain optional. Generated curl commands require no Mockman headers.
+Legacy header-based routes remain supported.
+
+To isolate attempt counters, optionally append a session query parameter:
+`/mockman-mock/<project-id>/<feature-id>/xyz?mockmanSession=development`.
+Use `&mockmanSession=development` if the URL already has a query.
+This overrides `X-Mock-Session` and is removed from the API query before matching,
+scripts and forwarding. It selects an attempt-counter session, not an environment.
+An omitted or empty value falls back to the session header, then `default`.
+
+Each scenario has three switches: request interceptor, response interceptor and
+mocking. Mocking is on by default for existing scenarios. When it is off, select
+or enter an HTTP/HTTPS base URL in **Forward to**. Mockman appends the API path
+and query to that base URL and forwards the method, body and application headers.
+Forwarded requests do not consume mock attempts. The new URL route uses the
+scenario switch independently of the legacy feature pause setting.
+
+Interceptor scripts run in the existing sandbox with a 50 ms execution limit.
+Edit the exposed objects directly without returning a value:
+
+```js
+// Request interceptor (headers and query values are arrays).
+request.headers["X-Example"] = ["value"];
+request.body.customerId = "test-customer";
+
+// Response interceptor (headers are strings).
+response.status = 200;
+response.body.enabled = true;
+```
+
+Request interception runs after scenario selection and before mock behavior or
+forwarding. Response interception runs on the mocked or upstream response.
+Response interceptors currently require a JSON response body; intercepted
+upstream responses are limited to 1 MiB. Forwarding has a 30-second timeout.
+
+Scripts can also retrieve and return a complete saved response:
+
+```js
+const response = getResponseById("saved-response-id");
+response.body.customerId = "updated";
+response.headers["X-Modified"] = "true";
+return response;
+```
+
+This helper is available in request/response interceptors and custom JavaScript
+behavior (including flow JavaScript nodes). It returns an independent copy with
+`id`, `name`, `status`, `headers`, `body` and `delayMs`, and throws for an
+unknown ID. Custom behavior sees the scenario's allowed responses; interceptors
+see the endpoint's saved responses. Returning a complete response or
+`{ response }` sends the edited response. Existing `{ responseId }` scripts
+remain supported. A request interceptor can optionally return the edited
+request; mutation-only interceptor scripts continue to work.
+
+### Fallback for unconfigured APIs
+
+Expand **Common rules and forwarding** in the workspace. Under
+**Forward unconfigured APIs to**, enter an HTTP/HTTPS server URL or choose a
+configured server suggestion, then click **Save**. The URL is saved in
+PostgreSQL and applies to the whole workspace, including URLs with missing
+projects or features. Leave the field empty and save to disable forwarding
+and return 404. Forwarding is initially disabled. Both settings can be collapsed
+together once configured.
+
+For requests using `/mockman-mock/<project>/<feature>/<api-path>`, if no enabled
+endpoint/scenario matches (or the project/feature is missing), Mockman forwards
+to the selected base URL. It preserves the API path, query, HTTP method, body,
+and application headers. `mockmanSession` and Mockman routing headers are not
+sent upstream. The upstream status, headers and body are returned to the app.
+
+Configured scenarios keep their existing behavior: mocking on returns a mock;
+mocking off uses that scenario's forwarding destination and interceptors.
+Ambiguous routes, script failures, invalid URLs and storage failures do not
+trigger fallback. Legacy header-based routes keep their existing 404 behavior.
+The fallback selection is available through `GET /api/forwarding` and
+`PUT /api/forwarding` with `{"selectedUrl":"<http-or-https-url>"}`; an empty URL
+disables fallback.
+
+### Common endpoint rules and original request context
+
+Create a regular project (for example **Common**) with any number of features.
+Select it under **Common project** in the workspace. Its enabled endpoint rules
+are checked before the project/feature named in every URL-based request.
+A matching common rule handles the request; common rules do not stack with
+feature-specific rules. If no common rule matches, normal matching and fallback
+forwarding continue. Ambiguous common rules return a conflict instead of silently
+choosing one.
+
+Use the common feature's **Common feature enabled** switch or each endpoint's
+existing enable switch to turn shared rules on/off. Common scenarios retain
+their mocking and interceptor switches. With mocking off, common rules forward
+to the workspace's selected server; their scenario-specific destination is ignored.
+Select an upstream server before using shared forwarding. Common rules use the
+incoming environment (normally `development`), so the common project must include
+that environment and activate its scenario there.
+
+All script contexts, including ordinary custom behavior, expose immutable
+`requestContext` fields: `projectId`, `featureId`, `mockmanUri`, `originalUrl`,
+`apiPath`, and `session`. These refer to the original app request, not the common
+project or a request modified by an interceptor. `mockmanUri` is the absolute
+Mockman routing base ending after the caller's feature ID; `originalUrl` includes
+the incoming path and query. The origin uses the scheme and Host observed by
+the mock listener.
+
+For a shared `GET /sso/auth` endpoint, turn mocking off, enable the response
+interceptor and use:
+
+```js
+response.body.login_uri = requestContext.mockmanUri;
+return response;
+```
+
+A call to `http://localhost:5175/mockman-mock/projectA/featureB/sso/auth`
+therefore receives `login_uri` equal to
+`http://localhost:5175/mockman-mock/projectA/featureB/`.
+Concurrent calls receive independent contexts.
+
+### Interceptor-only scenarios
+
+You can create a scenario without any saved mock responses. Select
+**Interceptor only (forward request)** under Behavior, enable the request and/or
+response interceptor, and save. This uses mocking off and an empty response list;
+the runtime forwards to the configured server and applies the scripts.
+Endpoints with no responses default to this mode. Mocking on still requires a
+response to return.
+
+Every response card displays its **Response ID** at the bottom, ready to copy
+for `getResponseById(id)`. Response search also matches IDs.
+
+
+### Optional server suggestions
+
+No SDK is required: point app requests at
+`/mockman-mock/<project-id>/<feature-id>/<api-path>` and keep normal API headers.
+The optional `mockmanSession` query parameter isolates attempt counters.
+
+`backend/internal/storage/servers.json` is local configuration and is ignored
+by Git. To add named suggestions, copy `servers.example.json` to `servers.json`
+and populate it with `[{"name":"My server","url":"https://api.example.com"}]`.
+Suggestions are embedded at build time, so rebuild after editing the file.
+Clean checkouts build without this optional file and allow entering custom
+forwarding URLs.

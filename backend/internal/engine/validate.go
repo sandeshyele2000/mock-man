@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -158,8 +159,26 @@ func validateScenario(scenario Scenario, seen, responses map[string]bool) error 
 	if scenario.Conditions == nil || len(scenario.Conditions) > 20 || len(scenario.Name) > 160 || scenario.Priority < -1000000 || scenario.Priority > 1000000 {
 		return errors.New("scenario needs a conditions array (maximum 20), bounded name and priority within +/-1000000")
 	}
+	for _, interceptor := range []struct {
+		enabled bool
+		code    string
+	}{
+		{scenario.RequestInterceptorEnabled, scenario.RequestInterceptor},
+		{scenario.ResponseInterceptorEnabled, scenario.ResponseInterceptor},
+	} {
+		if len(interceptor.code) > 32768 || (interceptor.enabled && strings.TrimSpace(interceptor.code) == "") {
+			return errors.New("enabled interceptors require JavaScript up to 32 KiB")
+		}
+	}
+	if scenario.ForwardURL != "" {
+		u, err := url.Parse(scenario.ForwardURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" {
+			return errors.New("forward URL must be an absolute HTTP or HTTPS URL")
+		}
+	}
 	seen[scenario.ID] = true
 	count := len(scenario.ResponseIDs)
+	forwardOnly := scenario.MockingDisabled && scenario.Behavior == "always" && count == 0
 	if scenario.Behavior == "flow" && (scenario.Flow == nil || count > 100) {
 		return errors.New("flow scenarios need a flow graph and at most 100 response IDs")
 	}
@@ -174,11 +193,11 @@ func validateScenario(scenario Scenario, seen, responses map[string]bool) error 
 			return err
 		}
 	}
-	if scenario.Behavior != "flow" && scenario.Behavior != "javascript" && (scenario.Count < 0 || scenario.Count > 1000000 || count == 0 || count > 100 || !slices.Contains([]string{"always", "failFirst", "failAfter", "sequence"}, scenario.Behavior)) {
+	if scenario.Behavior != "flow" && scenario.Behavior != "javascript" && (scenario.Count < 0 || scenario.Count > 1000000 || (count == 0 && !forwardOnly) || count > 100 || !slices.Contains([]string{"always", "failFirst", "failAfter", "sequence"}, scenario.Behavior)) {
 		return errors.New("invalid scenario behavior, count or response list")
 	}
-	if scenario.Behavior == "always" && count != 1 || (scenario.Behavior == "failFirst" || scenario.Behavior == "failAfter") && count != 2 {
-		return errors.New("always needs one response; failFirst/failAfter need [failure, success]")
+	if scenario.Behavior == "always" && count != 1 && !forwardOnly || (scenario.Behavior == "failFirst" || scenario.Behavior == "failAfter") && count != 2 {
+		return errors.New("mocking with always needs one response; failFirst/failAfter need [failure, success]")
 	}
 	if scenario.Behavior == "sequence" && !slices.Contains([]string{"repeat", "loop"}, scenario.Exhaustion) {
 		return errors.New("sequence exhaustion must be repeat or loop")

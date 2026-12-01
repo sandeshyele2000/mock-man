@@ -295,3 +295,29 @@ func TestDynamicEndpointSpecificityAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInterceptorOnlyScenarioValidation(t *testing.T) {
+	config := storage.Sample()
+	endpoint := &config.Projects[0].Features[0].Endpoints[0]
+	endpoint.Responses = []engine.Response{}
+	scenario := &endpoint.Scenarios[0]
+	scenario.Behavior = "always"
+	scenario.ResponseIDs = []string{}
+	scenario.MockingDisabled = true
+	scenario.RequestInterceptorEnabled = true
+	scenario.RequestInterceptor = "return request;"
+	scenario.ResponseInterceptorEnabled = true
+	scenario.ResponseInterceptor = "return response;"
+	if err := engine.Validate(config); err != nil {
+		t.Fatalf("interceptor-only scenario rejected: %v", err)
+	}
+	scenario.MockingDisabled = false
+	if err := engine.Validate(config); err == nil {
+		t.Fatal("mocking without a response must be rejected")
+	}
+	scenario.MockingDisabled = true
+	scenario.Conditions = []engine.Condition{{Source: "invalid"}}
+	if err := engine.Validate(config); err == nil {
+		t.Fatal("invalid conditions must still be rejected")
+	}
+}

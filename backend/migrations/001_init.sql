@@ -75,3 +75,12 @@ CREATE TABLE IF NOT EXISTS request_logs (
  detail jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS logs_context ON request_logs(project, environment, id DESC);
+
+
+-- Independent of projects so missing projects/features can still forward.
+CREATE TABLE IF NOT EXISTS forwarding_settings (
+ id boolean PRIMARY KEY DEFAULT true CHECK (id),
+ selected_url text NOT NULL DEFAULT ''
+);
+
+ALTER TABLE forwarding_settings ADD COLUMN IF NOT EXISTS common_project_id text NOT NULL DEFAULT '';

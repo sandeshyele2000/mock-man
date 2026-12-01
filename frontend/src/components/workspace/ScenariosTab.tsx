@@ -11,7 +11,11 @@ import {
 } from "lucide-react";
 import { useRef } from "react";
 import type { Endpoint, Log, Scenario } from "../../api";
-import { behaviors } from "../../scenarioBehaviors";
+import {
+  behaviors,
+  defaultRequestInterceptor,
+  defaultResponseInterceptor,
+} from "../../scenarioBehaviors";
 import { Button } from "../ui/button";
 import type { ModalState } from "./types";
 
@@ -28,6 +32,7 @@ type Props = {
   onActivate: (scenario: Scenario) => void;
   onImport: (file?: File) => Promise<void>;
   onExport: (scenario: Scenario) => void;
+  onSave: (scenario: Scenario) => void;
 };
 
 export function ScenariosTab({
@@ -43,6 +48,7 @@ export function ScenariosTab({
   onActivate,
   onImport,
   onExport,
+  onSave,
 }: Props) {
   const scenarioImportRef = useRef<HTMLInputElement>(null);
   async function handleImport(file?: File) {
@@ -125,7 +131,6 @@ export function ScenariosTab({
           <Button
             variant="outline"
             size="sm"
-            disabled={!endpoint.responses.length}
             onClick={() => onOpenModal({ kind: "scenario" })}
           >
             <Plus size={14} />
@@ -186,9 +191,49 @@ export function ScenariosTab({
               </Button>
             </div>
           </div>
+          <div className="scenario-switches">
+            {(
+              [
+                "requestInterceptorEnabled",
+                "responseInterceptorEnabled",
+                "mockingDisabled",
+              ] as const
+            ).map((key) => (
+              <label className="toggle" key={key}>
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={key === "mockingDisabled" ? !s[key] : !!s[key]}
+                  onChange={(e) => {
+                    onSave({
+                      ...s,
+                      requestInterceptor: s.requestInterceptor?.trim()
+                        ? s.requestInterceptor
+                        : defaultRequestInterceptor,
+                      responseInterceptor: s.responseInterceptor?.trim()
+                        ? s.responseInterceptor
+                        : defaultResponseInterceptor,
+                      [key]:
+                        key === "mockingDisabled"
+                          ? !e.target.checked
+                          : e.target.checked,
+                    });
+                  }}
+                />
+                <span />
+                {key === "mockingDisabled"
+                  ? "Mocking"
+                  : key === "requestInterceptorEnabled"
+                    ? "Request interceptor"
+                    : "Response interceptor"}
+              </label>
+            ))}
+          </div>
           <p>
-            {behaviors[s.behavior as keyof typeof behaviors] ??
-              "Visual flow (view only)"}
+            {s.mockingDisabled && s.responseIds.length === 0
+              ? "Interceptor only · Forward to server"
+              : (behaviors[s.behavior as keyof typeof behaviors] ??
+                "Visual flow (view only)")}
             {["failFirst", "failAfter"].includes(s.behavior) && (
               <b> · N = {s.count}</b>
             )}
@@ -248,7 +293,7 @@ export function ScenariosTab({
           <p>
             {endpoint.responses.length
               ? "Add a scenario to start serving requests."
-              : "Add a response first, then define its behavior."}
+              : "Add an interceptor-only scenario to forward and modify requests or responses."}
           </p>
         </div>
       )}

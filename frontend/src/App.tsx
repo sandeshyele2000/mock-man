@@ -7,6 +7,7 @@ import {
   api,
   loadConfig,
   type Config,
+  type ForwardingSettings,
   type Endpoint,
   type Feature,
   type Log,
@@ -16,6 +17,7 @@ import {
 } from "./api";
 import { MockmanMark } from "./components/brand";
 import { Button } from "./components/ui/button";
+import { SelectField } from "./components/ui/select";
 import { ConnectTab } from "./components/workspace/ConnectTab";
 import { EndpointDetail } from "./components/workspace/EndpointDetail";
 import { EndpointList } from "./components/workspace/EndpointList";
@@ -46,6 +48,21 @@ import {
 export default function App() {
   const client = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: loadConfig });
+  const forwarding = useQuery({
+    queryKey: ["forwarding"],
+    queryFn: () => api<ForwardingSettings>("/api/forwarding"),
+  });
+  const [fallbackURL, setFallbackURL] = useState("");
+  useEffect(() => {
+    setFallbackURL(forwarding.data?.selectedUrl ?? "");
+  }, [forwarding.data?.selectedUrl]);
+  const updateForwarding = useMutation({
+    mutationFn: (settings: {
+      selectedUrl?: string;
+      commonProjectId?: string;
+    }) => api<ForwardingSettings>("/api/forwarding", "PUT", settings),
+    onSuccess: (settings) => client.setQueryData(["forwarding"], settings),
+  });
   const limits = useQuery({
     queryKey: ["limits"],
     queryFn: () => api<{ importBytes: number }>("/api/limits"),
@@ -81,7 +98,7 @@ export default function App() {
   const selectedEndpoint =
     selectedFeature?.endpoints.find((e) => e.id === endpointID) ||
     selectedFeature?.endpoints[0];
-  const mockingPaused = !!selectedFeature?.mockingDisabled;
+  const mockingPaused = false;
   const activeEnvironment = selectedProject?.environments.includes(environment)
     ? environment
     : selectedProject?.environments[0] || "development";
@@ -401,12 +418,7 @@ export default function App() {
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   const curl =
     selectedEndpoint && selectedProject && selectedFeature
-      ? [
-          `curl -i -X ${selectedEndpoint.method} ${quote(`${MOCK_SERVER_URL.replace(/\/$/, "")}${encodeURI(selectedEndpoint.path)}`)}`,
-          `  -H ${quote(`X-Mock-Project: ${selectedProject.id}`)}`,
-          `  -H ${quote(`X-Mock-Feature: ${selectedFeature.id}`)}`,
-          `  -H ${quote(`X-Mock-Environment: ${activeEnvironment}`)}`,
-        ].join(" \\\n")
+      ? `curl -i -X ${selectedEndpoint.method} ${quote(`${MOCK_SERVER_URL.replace(/\/$/, "")}/mockman-mock/${selectedProject.id}/${selectedFeature.id}${encodeURI(selectedEndpoint.path)}`)}`
       : "";
   async function copyCurl() {
     try {
@@ -470,6 +482,7 @@ export default function App() {
         />
         <main>
           <FeatureHeader
+            common={forwarding.data?.commonProjectId === selectedProject?.id}
             feature={selectedFeature}
             busy={save.isPending}
             onOpenModal={setModal}
@@ -483,6 +496,83 @@ export default function App() {
             aria-label="Feature content"
             tabIndex={0}
           >
+            <details className="routing-settings">
+              <summary>Common rules and forwarding</summary>
+              <div className="fallback-server">
+                <label htmlFor="common-project">Common project</label>
+                <SelectField
+                  id="common-project"
+                  value={forwarding.data?.commonProjectId ?? ""}
+                  disabled={!forwarding.data || updateForwarding.isPending}
+                  emptyOptionLabel="None"
+                  onValueChange={(commonProjectId) =>
+                    updateForwarding.mutate({ commonProjectId })
+                  }
+                  options={(workspaceConfig?.projects ?? []).map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                  }))}
+                />
+                <small>
+                  Enabled features and endpoints in this project run before
+                  project-specific rules. Use each endpoint switch to enable or
+                  disable a shared rule.
+                </small>
+                <form
+                  className="fallback-url-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    updateForwarding.mutate({
+                      selectedUrl: fallbackURL.trim(),
+                    });
+                  }}
+                >
+                  <label htmlFor="fallback-server">
+                    Forward unconfigured APIs to
+                  </label>
+                  <div className="fallback-url-input">
+                    <input
+                      id="fallback-server"
+                      type="url"
+                      list="fallback-server-options"
+                      placeholder="https://your-server.example.com"
+                      value={fallbackURL}
+                      disabled={!forwarding.data || updateForwarding.isPending}
+                      onChange={(event) => setFallbackURL(event.target.value)}
+                      aria-describedby="fallback-server-hint"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={
+                        !forwarding.data ||
+                        updateForwarding.isPending ||
+                        fallbackURL.trim() === forwarding.data.selectedUrl
+                      }
+                    >
+                      Save
+                    </Button>
+                  </div>
+                  <datalist id="fallback-server-options">
+                    {forwarding.data?.servers.map((server) => (
+                      <option key={server.url} value={server.url}>
+                        {server.name}
+                      </option>
+                    ))}
+                  </datalist>
+                  <small id="fallback-server-hint">
+                    Enter a server URL or choose a suggestion. Leave empty and
+                    save to return 404 for unconfigured APIs. Applies across the
+                    workspace.
+                  </small>
+                </form>
+                {(forwarding.error || updateForwarding.error) && (
+                  <p role="alert">
+                    {(forwarding.error || updateForwarding.error)?.message}
+                  </p>
+                )}
+              </div>
+            </details>
             {error && (
               <div role="alert" className="error banner">
                 {error}
@@ -582,6 +672,7 @@ export default function App() {
                     logs={logs.data ?? []}
                     busy={save.isPending}
                     search={scenarioSearch}
+                    onSave={saveScenario}
                     onSearchChange={setScenarioSearch}
                     onOpenModal={setModal}
                     onDelete={deleteScenario}
@@ -616,6 +707,7 @@ export default function App() {
         </div>
       )}
       <WorkspaceDialogs
+        forwardServers={forwarding.data?.servers}
         modal={modal}
         onOpenModal={setModal}
         project={selectedProject}

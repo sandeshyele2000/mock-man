@@ -24,6 +24,7 @@ export function ResponsesTab({
   const filteredResponses = (endpoint?.responses ?? []).filter((response) =>
     [
       response.name,
+      response.id,
       response.status,
       response.delayMs,
       pretty(response.body),
@@ -113,6 +114,9 @@ export function ResponsesTab({
               {Object.keys(r.headers).length} header
               {Object.keys(r.headers).length !== 1 ? "s" : ""}
             </span>
+          </div>
+          <div className="response-id">
+            <span>Response ID</span> <code>{r.id}</code>
           </div>
         </article>
       ))}

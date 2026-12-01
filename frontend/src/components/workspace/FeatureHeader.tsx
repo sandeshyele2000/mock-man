@@ -4,6 +4,7 @@ import { Button } from "../ui/button";
 import type { ModalState } from "./types";
 
 type Props = {
+  common?: boolean;
   feature?: Feature;
   busy: boolean;
   onOpenModal: (modal: ModalState) => void;
@@ -13,11 +14,12 @@ type Props = {
 };
 
 export function FeatureHeader({
-  feature,
+  common,
   busy,
+  onToggleMocking,
+  feature,
   onOpenModal,
   onDelete,
-  onToggleMocking,
   onExport,
 }: Props) {
   return (
@@ -42,17 +44,17 @@ export function FeatureHeader({
         >
           <Download size={15} />
         </Button>
-        {feature && (
+        {common && feature && (
           <label className="toggle">
             <input
               type="checkbox"
-              aria-label="Feature mocking"
+              aria-label="Common feature enabled"
               checked={!feature.mockingDisabled}
               disabled={busy}
               onChange={(event) => onToggleMocking(event.target.checked)}
             />
             <span />
-            Feature {feature.mockingDisabled ? "paused" : "enabled"}
+            Common feature {feature.mockingDisabled ? "disabled" : "enabled"}
           </label>
         )}
         {feature && (

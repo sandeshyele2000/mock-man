@@ -66,6 +66,8 @@ func (s Server) Handler() http.Handler {
 }
 
 func (s Server) registerRoutes(router *mux.Router) {
+	router.HandleFunc("/api/forwarding", s.getForwarding).Methods(http.MethodGet)
+	router.HandleFunc("/api/forwarding", s.putForwarding).Methods(http.MethodPut)
 	router.HandleFunc("/api/config", s.getConfig).Methods(http.MethodGet, http.MethodHead)
 	router.HandleFunc("/api/config", s.putConfig).Methods(http.MethodPut)
 	router.HandleFunc("/api/logs", s.getLogs).Methods(http.MethodGet, http.MethodHead)
