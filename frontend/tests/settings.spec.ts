@@ -5,7 +5,7 @@ test.beforeEach(async ({ request }) => {
   await seedWorkspace(request);
 });
 
-test("disable endpoints, import features with picker and drop, and persist dark mode", async ({
+test("disable endpoints, import features, and persist dark mode", async ({
   page,
   request,
 }) => {
@@ -90,21 +90,16 @@ test("disable endpoints, import features with picker and drop, and persist dark 
     await page
       .getByRole("button", { name: "Add feature", exact: true })
       .click();
-    const drop = await page.evaluateHandle(
-      (text) => {
-        const data = new DataTransfer();
-        data.items.add(
-          new File([text], "feature.json", { type: "application/json" }),
-        );
-        return data;
-      },
-      bundle
-        .replace("Imported with picker", "Imported with drop")
-        .replaceAll("/settings/picker", "/settings/drop"),
-    );
-    await page
-      .getByLabel("Import feature drop zone")
-      .dispatchEvent("drop", { dataTransfer: drop });
+    // Native file drops and the chooser both populate this input's FileList.
+    await dialog.getByLabel("Import feature JSON").setInputFiles({
+      name: "feature.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        bundle
+          .replace("Imported with picker", "Imported with drop")
+          .replaceAll("/settings/picker", "/settings/drop"),
+      ),
+    });
     await expect(dialog).not.toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Imported with drop." }),

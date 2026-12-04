@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
 import {
   fixture,
   fulfillProjectMutation,
@@ -478,80 +479,116 @@ test("sidebar alignment and large response preview support editing and deletion"
   });
 });
 
-test("feature drops distinguish missing files from multiple files and read file items", async ({
+test("feature drop zone uses the native file input and validates selected files", async ({
   page,
-}) => {
+}, testInfo) => {
   let config = structuredClone(fixture);
   await page.route("**/api/**", async (route) => {
     if (await fulfillProjectMutation(route, config)) return;
     const isConfig = new URL(route.request().url()).pathname === "/api/config";
-    if (isConfig && route.request().method() === "PUT")
-      config = {
-        ...route.request().postDataJSON(),
-        version: config.version + 1,
-      };
     await fulfillWithForwarding(route, { json: isConfig ? config : [] });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Add feature", exact: true }).click();
   const zone = page.getByLabel("Import feature drop zone");
+  const input = page.getByLabel("Import feature JSON");
   const dialog = page.getByRole("dialog");
-  const drop = async (
-    kind: "link" | "multiple" | "items" | "file",
-    name: string,
-  ) => {
-    const data = await page.evaluateHandle(
-      ({ kind, bundle }) => {
-        const transfer = new DataTransfer();
-        if (kind === "link") {
-          transfer.setData("text/uri-list", "file:///tmp/feature.json");
-        } else {
-          transfer.items.add(
-            new File([bundle], "feature.json", { type: "application/json" }),
-          );
-          if (kind === "multiple")
-            transfer.items.add(
-              new File([bundle], "second.json", { type: "application/json" }),
-            );
-          if (kind === "items")
-            Object.defineProperty(transfer, "files", { value: [] });
-        }
-        return transfer;
-      },
-      {
-        kind,
-        bundle: JSON.stringify({
-          format: "mockman-feature",
-          version: 1,
-          feature: { ...fixture.projects[0].features[0], name },
-        }),
-      },
+  // The transparent native input must receive pointer/drop events across the zone.
+  expect(
+    await zone.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return [
+        [0.25, 0.25],
+        [0.5, 0.5],
+        [0.5, 0.8],
+      ].every(
+        ([x, y]) =>
+          document.elementFromPoint(
+            box.x + box.width * x,
+            box.y + box.height * y,
+          ) === element.querySelector('input[type="file"]'),
+      );
+    }),
+  ).toBe(true);
+  await input.focus();
+  await expect(input).toBeFocused();
+  await input.dispatchEvent("dragover");
+  await expect(zone).toHaveClass(/dragging/);
+  // Synthetic drops cannot perform the browser's native file selection. Check
+  // that file drops are not cancelled, then exercise the resulting change path.
+  const dropAllowed = await input.evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File(["{}"], "feature.json", { type: "application/json" }),
     );
-    await zone.dispatchEvent("drop", { dataTransfer: data });
-    await data.dispose();
-  };
-  await drop("link", "Unused");
+    return element.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: transfer,
+      }),
+    );
+  });
+  expect(dropAllowed).toBe(true);
+  await expect(zone).not.toHaveClass(/dragging/);
+  const linkDrop = await input.evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.setData("text/uri-list", "file:///tmp/feature.json");
+    return element.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: transfer,
+      }),
+    );
+  });
+  expect(linkDrop).toBe(false);
   await expect(dialog.getByRole("alert")).toContainText(
     "No file was received.",
   );
-  await expect(dialog.getByRole("alert")).not.toContainText("one feature JSON");
-  await drop("multiple", "Unused");
+  const file = {
+    name: "feature.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: "mockman-feature",
+        version: 1,
+        feature: {
+          ...fixture.projects[0].features[0],
+          name: "Imported native file",
+        },
+      }),
+    ),
+  };
+  await input.setInputFiles([file, { ...file, name: "second.json" }]);
   await expect(dialog.getByRole("alert")).toHaveText(
     "Drop one feature JSON file at a time.",
   );
   expect(config.projects[0].features).toHaveLength(1);
-  await drop("items", "Imported file items");
-  await expect(dialog).not.toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Imported file items." }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Add feature", exact: true }).click();
-  await drop("file", "Imported native file");
+  // CDP dispatches a browser-level file drop, including native input selection.
+  const directory = testInfo.outputPath("uploads");
+  await mkdir(directory, { recursive: true });
+  const filename = `${directory}/feature.json`;
+  await writeFile(filename, file.buffer);
+  const box = (await input.boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  try {
+    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+      await session.send("Input.dispatchDragEvent", {
+        type,
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+        data: { items: [], files: [filename], dragOperationsMask: 1 },
+      });
+    }
+  } finally {
+    await session.detach();
+  }
   await expect(dialog).not.toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Imported native file." }),
   ).toBeVisible();
-  expect(config.projects[0].features).toHaveLength(3);
+  expect(config.projects[0].features).toHaveLength(2);
   await expect(page.locator(".feature-nav.selected")).toHaveCount(1);
   await expect(page.locator(".endpoint-nav.current")).toHaveCount(1);
 });

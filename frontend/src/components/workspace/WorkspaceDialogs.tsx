@@ -92,56 +92,52 @@ export function WorkspaceDialogs({
         <section
           className={`feature-import${importDragging ? " dragging" : ""}`}
           aria-label="Import feature drop zone"
-          onDragOver={(event) => {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-            setImportDragging(true);
+          onDragOver={() => {
+            if (!busy) setImportDragging(true);
           }}
           onDragLeave={() => setImportDragging(false)}
           onDrop={(event) => {
-            event.preventDefault();
             event.stopPropagation();
             setImportDragging(false);
-            if (busy) return;
-            // Read synchronously while the drop event's file data is accessible.
-            const files = Array.from(event.dataTransfer.files);
-            if (files.length === 0) {
-              for (const item of Array.from(event.dataTransfer.items)) {
-                if (item.kind !== "file") continue;
-                const file = item.getAsFile();
-                if (file) files.push(file);
-              }
-            }
-            if (files.length === 0) {
-              setError(
-                "No file was received. Drag the JSON file from Finder or File Explorer, or click Import feature to choose it.",
-              );
-            } else if (files.length > 1) {
-              setError("Drop one feature JSON file at a time.");
-            } else {
-              void handleImport(files[0]);
+            // Let the file input accept native file drops. Cancelling the event
+            // or reading DataTransfer files here bypasses that native path.
+            if (busy || !event.dataTransfer.types.includes("Files")) {
+              event.preventDefault();
+              if (!busy)
+                setError(
+                  "No file was received. Drag the JSON file from Finder or File Explorer, or click Import feature to choose it.",
+                );
             }
           }}
         >
           <input
             ref={featureImportRef}
-            hidden
+            className="feature-import-input"
             type="file"
+            multiple
+            disabled={busy}
             accept="application/json,.json"
             aria-label="Import feature JSON"
-            onChange={(event) => void handleImport(event.target.files?.[0])}
+            onChange={(event) => {
+              const files = event.currentTarget.files;
+              if (!files?.length || busy) return;
+              if (files.length > 1) {
+                setError("Drop one feature JSON file at a time.");
+                event.currentTarget.value = "";
+                return;
+              }
+              void handleImport(files[0]);
+            }}
           />
           <p>Or import a feature</p>
           <p className="muted">
             Drop a Mockman feature JSON file here, or choose a file.
           </p>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => featureImportRef.current?.click()}
-          >
-            <Upload size={15} />
-            Import feature
+          <Button asChild variant="outline" aria-hidden="true">
+            <span>
+              <Upload size={15} />
+              Import feature
+            </span>
           </Button>
         </section>
       )}
