@@ -479,7 +479,7 @@ test("sidebar alignment and large response preview support editing and deletion"
   });
 });
 
-test("feature drop zone uses the native file input and validates selected files", async ({
+test("feature drop zone handles file drops without the browser default", async ({
   page,
 }, testInfo) => {
   let config = structuredClone(fixture);
@@ -493,7 +493,7 @@ test("feature drop zone uses the native file input and validates selected files"
   const zone = page.getByLabel("Import feature drop zone");
   const input = page.getByLabel("Import feature JSON");
   const dialog = page.getByRole("dialog");
-  // The transparent native input must receive pointer/drop events across the zone.
+  // The transparent file picker should remain clickable across the zone.
   expect(
     await zone.evaluate((element) => {
       const box = element.getBoundingClientRect();
@@ -512,25 +512,31 @@ test("feature drop zone uses the native file input and validates selected files"
   ).toBe(true);
   await input.focus();
   await expect(input).toBeFocused();
-  await input.dispatchEvent("dragover");
-  await expect(zone).toHaveClass(/dragging/);
-  // Synthetic drops cannot perform the browser's native file selection. Check
-  // that file drops are not cancelled, then exercise the resulting change path.
-  const dropAllowed = await input.evaluate((element) => {
+  const fileTransfer = await page.evaluateHandle(() => {
     const transfer = new DataTransfer();
     transfer.items.add(
       new File(["{}"], "feature.json", { type: "application/json" }),
     );
-    return element.dispatchEvent(
-      new DragEvent("drop", {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: transfer,
-      }),
-    );
+    return transfer;
   });
-  expect(dropAllowed).toBe(true);
+  await input.dispatchEvent("dragover", { dataTransfer: fileTransfer });
+  await expect(zone).toHaveClass(/dragging/);
+  const dropAllowed = await input.evaluate(
+    (element, dataTransfer) =>
+      element.dispatchEvent(
+        new DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer,
+        }),
+      ),
+    fileTransfer,
+  );
+  expect(dropAllowed).toBe(false);
   await expect(zone).not.toHaveClass(/dragging/);
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This file is not a supported Mockman feature export.",
+  );
   const linkDrop = await input.evaluate((element) => {
     const transfer = new DataTransfer();
     transfer.setData("text/uri-list", "file:///tmp/feature.json");
@@ -546,7 +552,7 @@ test("feature drop zone uses the native file input and validates selected files"
   await expect(dialog.getByRole("alert")).toContainText(
     "No file was received.",
   );
-  const file = {
+  const featureFile = (name: string) => ({
     name: "feature.json",
     mimeType: "application/json",
     buffer: Buffer.from(
@@ -555,17 +561,18 @@ test("feature drop zone uses the native file input and validates selected files"
         version: 1,
         feature: {
           ...fixture.projects[0].features[0],
-          name: "Imported native file",
+          name,
         },
       }),
     ),
-  };
+  });
+  const file = featureFile("Imported by drop");
   await input.setInputFiles([file, { ...file, name: "second.json" }]);
   await expect(dialog.getByRole("alert")).toHaveText(
     "Drop one feature JSON file at a time.",
   );
   expect(config.projects[0].features).toHaveLength(1);
-  // CDP dispatches a browser-level file drop, including native input selection.
+  // CDP also exercises an OS-style file drop instead of a synthetic DOM event.
   const directory = testInfo.outputPath("uploads");
   await mkdir(directory, { recursive: true });
   const filename = `${directory}/feature.json`;
@@ -586,11 +593,20 @@ test("feature drop zone uses the native file input and validates selected files"
   }
   await expect(dialog).not.toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Imported native file." }),
+    page.getByRole("heading", { name: "Imported by drop." }),
   ).toBeVisible();
   expect(config.projects[0].features).toHaveLength(2);
   await expect(page.locator(".feature-nav.selected")).toHaveCount(1);
   await expect(page.locator(".endpoint-nav.current")).toHaveCount(1);
+  await page.getByRole("button", { name: "Add feature", exact: true }).click();
+  const fileChooser = page.waitForEvent("filechooser");
+  await input.click();
+  await (await fileChooser).setFiles(featureFile("Imported by picker"));
+  await expect(dialog).not.toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Imported by picker." }),
+  ).toBeVisible();
+  expect(config.projects[0].features).toHaveLength(3);
 });
 
 test("sidebar resizing reveals feature names and preserves width across collapse and reload", async ({

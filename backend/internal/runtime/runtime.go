@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"mockman/internal/engine"
 	"mockman/internal/storage"
 	"net/http"
@@ -221,7 +222,15 @@ func writeMockResponse(w http.ResponseWriter, r *http.Request, plan engine.Plan)
 	}
 	w.WriteHeader(plan.Response.Status)
 	if responseHasBody(r.Method, plan.Response.Status) {
-		_, _ = w.Write(plan.Response.Body)
+		body := plan.Response.Body
+		mediaType, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
+		if mediaType == "text/html" {
+			var html string
+			if json.Unmarshal(body, &html) == nil {
+				body = []byte(html)
+			}
+		}
+		_, _ = w.Write(body)
 	}
 }
 

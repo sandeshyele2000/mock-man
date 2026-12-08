@@ -1,5 +1,5 @@
 import { Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { Endpoint, Feature, Project, Response, Scenario } from "../../api";
 import {
   EntityForm,
@@ -51,13 +51,13 @@ export function WorkspaceDialogs({
   onTryDone,
   onImportFeature,
 }: Props) {
-  const featureImportRef = useRef<HTMLInputElement>(null);
   const [importDragging, setImportDragging] = useState(false);
-  async function handleImport(file?: File) {
-    try {
-      await onImportFeature(file);
-    } finally {
-      if (featureImportRef.current) featureImportRef.current.value = "";
+  function handleImport(files: FileList) {
+    if (busy) return;
+    if (files.length > 1) {
+      setError("Drop one feature JSON file at a time.");
+    } else if (files.length === 1) {
+      void onImportFeature(files[0]);
     }
   }
   if (!modal) return null;
@@ -92,26 +92,30 @@ export function WorkspaceDialogs({
         <section
           className={`feature-import${importDragging ? " dragging" : ""}`}
           aria-label="Import feature drop zone"
-          onDragOver={() => {
-            if (!busy) setImportDragging(true);
+          onDragOver={(event) => {
+            event.preventDefault();
+            const canDrop = !busy && event.dataTransfer.types.includes("Files");
+            event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+            setImportDragging(canDrop);
           }}
           onDragLeave={() => setImportDragging(false)}
           onDrop={(event) => {
+            // Don't let the browser open the dropped file or select it natively.
+            event.preventDefault();
             event.stopPropagation();
             setImportDragging(false);
-            // Let the file input accept native file drops. Cancelling the event
-            // or reading DataTransfer files here bypasses that native path.
-            if (busy || !event.dataTransfer.types.includes("Files")) {
-              event.preventDefault();
-              if (!busy)
-                setError(
-                  "No file was received. Drag the JSON file from Finder or File Explorer, or click Import feature to choose it.",
-                );
+            if (busy) return;
+            const { files } = event.dataTransfer;
+            if (!files.length) {
+              setError(
+                "No file was received. Drag the JSON file from Finder or File Explorer, or click Import feature to choose it.",
+              );
+              return;
             }
+            handleImport(files);
           }}
         >
           <input
-            ref={featureImportRef}
             className="feature-import-input"
             type="file"
             multiple
@@ -119,14 +123,9 @@ export function WorkspaceDialogs({
             accept="application/json,.json"
             aria-label="Import feature JSON"
             onChange={(event) => {
-              const files = event.currentTarget.files;
-              if (!files?.length || busy) return;
-              if (files.length > 1) {
-                setError("Drop one feature JSON file at a time.");
-                event.currentTarget.value = "";
-                return;
-              }
-              void handleImport(files[0]);
+              const input = event.currentTarget;
+              if (input.files) handleImport(input.files);
+              input.value = "";
             }}
           />
           <p>Or import a feature</p>

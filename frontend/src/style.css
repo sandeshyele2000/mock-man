@@ -1704,7 +1704,7 @@ button:not(:disabled):hover {
   cursor: pointer;
 }
 .feature-import-input:disabled {
-  cursor: default;
+  pointer-events: none;
 }
 .feature-import:focus-within {
   outline: 2px solid var(--accent);

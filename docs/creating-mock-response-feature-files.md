@@ -85,6 +85,11 @@ structure for any feature. Response payloads are defined by the API being mocked
 The `body` in the example is arbitrary sample API data. Mockman does not require
 an `items`, `success`, `data`, or `payload` envelope: use the shape your API returns.
 
+For an HTML page, set `Content-Type` to `text/html; charset=utf-8` and use a
+JSON string as the body, for example `"<!doctype html><html>...</html>"`.
+The mock listener decodes that string and sends the HTML directly. JSON responses
+retain their JSON encoding, including string bodies.
+
 ## Scenario behaviors
 
 | `behavior` | Required configuration / behavior |
