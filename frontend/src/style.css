@@ -2597,7 +2597,6 @@ body:has(.sidebar-resize-handle[data-resizing="true"]) {
   font-size: 13px;
 }
 .account-email {
-  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2605,10 +2604,51 @@ body:has(.sidebar-resize-handle[data-resizing="true"]) {
   color: var(--text-secondary);
 }
 @media (max-width: 760px) {
-  .account-email {
-    display: none;
-  }
   .auth-card {
     padding: 24px;
   }
+}
+
+.sidebar-account {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 10px;
+  flex-shrink: 0;
+  width: 100%;
+}
+.sidebar-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.sidebar-profile > svg {
+  flex-shrink: 0;
+}
+.sidebar-account-details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.sidebar-account-caption {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.sidebar-account > button {
+  justify-content: flex-start;
+}
+.sidebar-account .auth-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sidebar.collapsed .sidebar-account-details,
+.sidebar.collapsed .sidebar-account-label {
+  display: none;
+}
+.sidebar.collapsed .sidebar-profile,
+.sidebar.collapsed .sidebar-account > button {
+  justify-content: center;
 }

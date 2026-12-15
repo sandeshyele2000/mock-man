@@ -2,6 +2,8 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CircleUserRound,
+  LogOut,
   Folder,
   Layers,
   PanelLeftClose,
@@ -12,6 +14,8 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { useState } from "react";
+import { useAuth } from "../../Auth";
 import type { Endpoint, Feature, Project } from "../../api";
 import type { WorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { MockmanMark } from "../brand";
@@ -49,6 +53,9 @@ export function WorkspaceSidebar({
   onSelectProject,
   onDeleteProject,
 }: Props) {
+  const auth = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const {
     compactLayout,
     navigationOpen,
@@ -232,6 +239,49 @@ export function WorkspaceSidebar({
               ))}
             </nav>
           </>
+        )}
+        {auth && (
+          <footer
+            className="sidebar-account"
+            aria-label={`Account: ${auth.user.email}`}
+          >
+            <div className="sidebar-profile" title={auth.user.email}>
+              <CircleUserRound size={28} aria-hidden="true" />
+              <div className="sidebar-account-details">
+                <span className="sidebar-account-caption">Signed in as</span>
+                <span className="account-email">{auth.user.email}</span>
+              </div>
+            </div>
+            <Button
+              variant="ghost"
+              aria-label={loggingOut ? "Logging out…" : "Log out"}
+              disabled={loggingOut}
+              onClick={() => {
+                setLoggingOut(true);
+                setLogoutError("");
+                void auth
+                  .logout()
+                  .catch((cause: unknown) => {
+                    setLogoutError(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not log out.",
+                    );
+                  })
+                  .finally(() => setLoggingOut(false));
+              }}
+            >
+              <LogOut size={15} aria-hidden="true" />
+              <span className="sidebar-account-label">
+                {loggingOut ? "Logging out…" : "Log out"}
+              </span>
+            </Button>
+            {logoutError && (
+              <p role="alert" className="auth-error">
+                {logoutError}
+              </p>
+            )}
+          </footer>
         )}
         {!compactLayout && !sidebarCollapsed && (
           <SidebarResizeHandle onResize={setSidebarWidth} />
