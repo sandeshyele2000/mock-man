@@ -12,3 +12,6 @@ frontend/*.tsbuildinfo
 /node_modules/
 
 /backend/internal/storage/servers.json
+
+# Local database backup; may contain credentials and private mock data.
+/mockman-before-migration.sql

@@ -7,6 +7,7 @@ export default defineConfig({
   ...config,
   testMatch: [
     "appearance.spec.ts",
+    "auth.spec.ts",
     "workspaceTransfers.spec.ts",
     "workspaceChanges.spec.ts",
   ],

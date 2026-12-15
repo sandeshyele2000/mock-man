@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./authenticatedTest";
 import { serverConfig } from "../../scripts/config.mjs";
 test("an empty database can create its first project feature and endpoint", async ({
   page,

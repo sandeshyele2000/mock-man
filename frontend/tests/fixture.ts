@@ -180,6 +180,12 @@ export async function fulfillWithForwarding(
   route: import("@playwright/test").Route,
   options: Parameters<import("@playwright/test").Route["fulfill"]>[0],
 ) {
+  if (new URL(route.request().url()).pathname.endsWith("/api/auth/me")) {
+    return route.fulfill({
+      ...options,
+      json: { id: "fixture-user", email: "test@example.com" },
+    });
+  }
   if (new URL(route.request().url()).pathname.endsWith("/api/forwarding")) {
     const page = route.request().frame().page();
     const settings = forwardingByPage.get(page) ?? {

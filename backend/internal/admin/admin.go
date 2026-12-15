@@ -16,6 +16,8 @@ import (
 )
 
 type Server struct {
+	RequireAuth      bool
+	MockOrigin       string
 	MaxResponseBytes int64
 	MaxImportBytes   int64
 	Store            *storage.Store
@@ -53,6 +55,13 @@ func (c *capture) WriteHeader(status int)      { c.status = status }
 func (c *capture) Write(b []byte) (int, error) { return c.body.Write(b) }
 
 func (s Server) Handler() http.Handler {
+	var handler http.Handler = s.routes()
+	if s.RequireAuth {
+		handler = s.withAuthentication()
+	}
+	return s.withSecurity(handler)
+}
+func (s Server) routes() http.Handler {
 	router := mux.NewRouter()
 	router.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeErrorMessage(w, http.StatusNotFound, "unknown admin endpoint")
@@ -62,7 +71,7 @@ func (s Server) Handler() http.Handler {
 	router.MethodNotAllowedHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeErrorMessage(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
-	return s.withSecurity(router)
+	return router
 }
 
 func (s Server) registerRoutes(router *mux.Router) {
@@ -202,7 +211,7 @@ func (s Server) withSecurity(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, PATCH, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Mockman-Admin")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Mockman-Admin, Authorization")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

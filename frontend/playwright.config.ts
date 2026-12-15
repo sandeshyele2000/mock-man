@@ -16,7 +16,7 @@ export default defineConfig({
     {
       command: "go run ./cmd/mockman",
       cwd: "../backend",
-      url: `${serverConfig.adminOrigin}/api/config`,
+      url: `${serverConfig.adminOrigin}/api/health`,
       reuseExistingServer: !process.env.CI,
       timeout: 60000,
     },

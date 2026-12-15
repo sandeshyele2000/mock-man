@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./authenticatedTest";
 import { serverConfig } from "../../scripts/config.mjs";
 import { seedWorkspace } from "./backendFixture";
 test.beforeEach(async ({ request }) => {

@@ -550,3 +550,55 @@ and populate it with `[{"name":"My server","url":"https://api.example.com"}]`.
 Suggestions are embedded at build time, so rebuild after editing the file.
 Clean checkouts build without this optional file and allow entering custom
 forwarding URLs.
+
+### Accounts and private workspaces
+
+Sign up with an email and a password of at least 12 characters, then log in.
+Each account has one private workspace containing multiple projects. Configuration,
+request logs, attempts, and forwarding settings are isolated between accounts.
+The dashboard and admin API require authentication; mock endpoints remain public
+for application integration.
+
+Sessions do not expire automatically. The browser stores an opaque session token
+in local storage, and PostgreSQL stores only its hash. Closing the browser or
+restarting Mockman keeps you logged in. **Log out** revokes the current session
+on the server. Other browser sessions remain signed in. Clearing browser storage
+also removes that browser's saved login. Use HTTPS for remote deployments.
+Admin API clients send `Authorization: Bearer <token>` along with the existing
+`X-Mockman-Admin: 1` header on mutations. The endpoints are:
+
+- `POST /api/auth/register` and `POST /api/auth/login`: `{ "email": "...", "password": "..." }`; return `{ "user": { "id", "email" }, "token" }`.
+- `GET /api/auth/me`: current user.
+- `POST /api/auth/logout`: revoke the current session.
+- `GET /api/health`: public readiness endpoint.
+
+New workspaces use mock URLs prefixed with `/w/<user-id>/`; the dashboard's copied
+curl command includes this prefix. For integrations using `X-Mock-Project`, use
+`<MOCK_ORIGIN>/w/<user-id>` as the mock base URL, or send
+`X-Mock-Workspace: <user-id>` with the original API path. The workspace ID routes public
+mock traffic and does not grant admin access.
+
+To assign existing projects and data to **mockman@getvymo.com**:
+
+1. Deploy the updated application and sign up as `mockman@getvymo.com`. Leave the new account's workspace empty.
+2. Stop the application and take a database backup.
+3. Run against the existing database:
+
+   ```bash
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/assign-existing-workspace.sql
+   ```
+
+   For Docker Compose, with the database service running:
+
+   ```bash
+   docker compose exec -T db psql -U mockman -d mockman < scripts/assign-existing-workspace.sql
+   ```
+
+4. Restart the application and log in with that account. Its workspace now contains the existing projects and data.
+
+The script changes workspace ownership in one transaction. It preserves project
+IDs, response bodies, versions, logs, attempts, forwarding settings, and existing
+public mock URLs. It refuses to overwrite an account with projects or forwarding
+settings, refuses reassignment from another owner, and is safe to rerun. It does
+not create an account, set a password, copy data, or drop tables. New accounts
+start empty and cannot access the existing workspace through the admin API.

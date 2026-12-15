@@ -31,6 +31,7 @@ import { WorkspaceDialogs } from "./components/workspace/WorkspaceDialogs";
 import { WorkspaceHeader } from "./components/workspace/WorkspaceHeader";
 import { WorkspaceSidebar } from "./components/workspace/WorkspaceSidebar";
 import { MOCK_SERVER_URL } from "./config";
+import { useAuth } from "./Auth";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import {
@@ -46,6 +47,8 @@ import {
   type WorkspaceChangeResult,
 } from "./workspaceChanges";
 export default function App() {
+  const auth = useAuth();
+  const mockURL = `${MOCK_SERVER_URL.replace(/\/$/, "")}${auth ? `/w/${auth.user.id}` : ""}`;
   const client = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: loadConfig });
   const forwarding = useQuery({
@@ -418,7 +421,7 @@ export default function App() {
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   const curl =
     selectedEndpoint && selectedProject && selectedFeature
-      ? `curl -i -X ${selectedEndpoint.method} ${quote(`${MOCK_SERVER_URL.replace(/\/$/, "")}/mockman-mock/${selectedProject.id}/${selectedFeature.id}${encodeURI(selectedEndpoint.path)}`)}`
+      ? `curl -i -X ${selectedEndpoint.method} ${quote(`${mockURL}/mockman-mock/${selectedProject.id}/${selectedFeature.id}${encodeURI(selectedEndpoint.path)}`)}`
       : "";
   async function copyCurl() {
     try {

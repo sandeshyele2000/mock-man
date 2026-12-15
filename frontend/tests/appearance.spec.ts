@@ -6,6 +6,12 @@ import {
   fulfillWithForwarding,
 } from "./fixture";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mockman.session", "fixture-session"),
+  );
+});
+
 test("dark workspace contrast, search recovery, scenario switches and mobile controls", async ({
   page,
 }) => {

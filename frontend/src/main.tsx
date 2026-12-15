@@ -3,6 +3,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
+import { Auth } from "./Auth";
 import "@fontsource-variable/figtree";
 import "./style.css";
 const client = new QueryClient({
@@ -11,7 +12,9 @@ const client = new QueryClient({
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={client}>
-      <App />
+      <Auth>
+        <App />
+      </Auth>
     </QueryClientProvider>
   </React.StrictMode>,
 );

@@ -6,3 +6,6 @@ frontend/dist
 backend/mockman
 mockman
 github.env
+
+# Local database backup; may contain credentials and private mock data.
+mockman-before-migration.sql

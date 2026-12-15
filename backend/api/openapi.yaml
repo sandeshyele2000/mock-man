@@ -3,13 +3,79 @@ info:
   title: Mockman admin API
   version: 2.0.0
   description: >-
-    Same-origin local admin API. Mutations require Content-Type: application/json and
+    Authenticated admin API. Sessions persist until logout. Each account owns one workspace.
+    Send Authorization: Bearer <token>. Mutations require Content-Type: application/json and
     X-Mockman-Admin: 1. Mock listener preserves application paths. X-Mock-Feature selects a feature;
     omitting it returns HTTP 409 if multiple enabled features contain the same method and path. See
     README for runtime headers.
 servers:
   - url: http://127.0.0.1:8080
+security:
+  - sessionToken: []
 paths:
+  /api/health:
+    get:
+      security: []
+      summary: Public readiness check
+      responses:
+        "200":
+          description: Server is ready
+  /api/auth/register:
+    post:
+      security: []
+      summary: Register an account and an empty private workspace
+      requestBody:
+        $ref: "#/components/requestBodies/Credentials"
+      responses:
+        "201":
+          description: Account and persistent session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "409":
+          description: Email is already registered
+        "422":
+          description: Invalid email or password shorter than 12 bytes
+        "429":
+          description: Too many authentication attempts
+  /api/auth/login:
+    post:
+      security: []
+      summary: Create a session with no automatic expiry
+      requestBody:
+        $ref: "#/components/requestBodies/Credentials"
+      responses:
+        "200":
+          description: Persistent session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "401":
+          description: Invalid email or password
+        "429":
+          description: Too many authentication attempts
+  /api/auth/me:
+    get:
+      summary: Read the signed-in account
+      responses:
+        "200":
+          description: Current account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "401":
+          description: Login required
+  /api/auth/logout:
+    post:
+      summary: Revoke the current session
+      responses:
+        "200":
+          description: Session revoked
+        "401":
+          description: Login required
   /api/forwarding:
     get:
       summary: List upstream servers and the workspace fallback selection
@@ -1082,7 +1148,48 @@ paths:
         '403':
           description: Admin origin rejected
 components:
+  securitySchemes:
+    sessionToken:
+      type: http
+      scheme: bearer
+      description: Opaque session token returned by login or registration; no automatic expiry.
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, password]
+            additionalProperties: false
+            properties:
+              email:
+                type: string
+                format: email
+                maxLength: 254
+              password:
+                type: string
+                format: password
+                maxLength: 1024
   schemas:
+    Account:
+      type: object
+      required: [id, email]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+    AuthSession:
+      type: object
+      required: [user, token]
+      properties:
+        user:
+          $ref: "#/components/schemas/Account"
+        token:
+          type: string
+          description: Persistent session token; store securely and send as a Bearer token.
     ForwardingSettings:
       type: object
       required: [servers, selectedUrl]

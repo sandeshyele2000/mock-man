@@ -11,6 +11,14 @@ export type Condition = components["schemas"]["Condition"];
 export type Log = components["schemas"]["Log"];
 export type TryRequest = components["schemas"]["TryRequest"];
 export type TryResult = components["schemas"]["TryResult"];
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   path: string,
   method = "GET",
@@ -20,17 +28,28 @@ export async function api<T>(
     new URL(path.replace(/^\/+/, ""), `${API_BASE_URL.replace(/\/+$/, "")}/`),
     {
       method,
-      headers: { "Content-Type": "application/json", "X-Mockman-Admin": "1" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Mockman-Admin": "1",
+        ...(localStorage.getItem("mockman.session")
+          ? {
+              Authorization: `Bearer ${localStorage.getItem("mockman.session")}`,
+            }
+          : {}),
+      },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     },
   );
   const data = await r.json().catch(() => undefined);
+  if (r.status === 401 && !path.startsWith("/api/auth/"))
+    window.dispatchEvent(new Event("mockman:unauthorized"));
   if (!r.ok)
-    throw Error(
+    throw new ApiError(
       data?.error ||
         (r.status === 413
           ? "Upload exceeds the server or proxy size limit."
           : `Request failed (${r.status})`),
+      r.status,
     );
   if (data === undefined)
     throw Error(

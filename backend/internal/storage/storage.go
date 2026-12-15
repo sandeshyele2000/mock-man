@@ -25,6 +25,7 @@ var ErrContext = errors.New("unknown project or environment")
 var ErrCapacity = errors.New("runtime session capacity reached; reset attempts or wait for retention cleanup")
 
 type Store struct {
+	AccountSchema    string
 	DB               *gorm.DB
 	MaxResponseBytes int64
 }

@@ -5,6 +5,12 @@ import {
   fulfillWithForwarding,
 } from "./fixture";
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mockman.session", "fixture-session"),
+  );
+});
+
 test.skip(!process.env.DEPLOYMENT_URL, "Requires a built dashboard deployment");
 
 for (const access of ["unavailable", "allowed", "denied"] as const) {
