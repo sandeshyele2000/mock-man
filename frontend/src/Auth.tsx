@@ -199,7 +199,6 @@ export function Auth({ children }: { children: ReactNode }) {
                 {mode === "login" ? "Sign up" : "Log in"}
               </Button>
             </div>
-            <small>You stay logged in until you log out.</small>
           </>
         )}
       </section>
